@@ -170,6 +170,36 @@ def _rfc_receptor() -> str:
         return cfdi_extra.RFC_RECEPTOR_ESPERADO
 
 
+TOPE_PERSONA = 500.0     # política interna: tope de comida por persona
+PCT_PROPINA = 10.0       # % de propina permitido sobre el tope
+
+
+def _correo_reembolsos() -> str:
+    """Correo de quien hace los reembolsos (secreto CORREO_REEMBOLSOS); vacío si no está configurado."""
+    try:
+        return str(st.secrets.get("CORREO_REEMBOLSOS", "") or "")
+    except Exception:
+        return ""
+
+
+def calcular_reembolso_politica(personas: int, tope: float = TOPE_PERSONA, pct_propina: float = PCT_PROPINA) -> float:
+    """personas × tope × (1 + propina %)."""
+    return round(max(int(personas or 0), 0) * float(tope) * (1 + float(pct_propina) / 100), 2)
+
+
+def _boton_correo(etiqueta: str, asunto: str, cuerpo: str, key: str) -> None:
+    """Botón que abre el correo ya redactado (mailto) y, debajo, el texto por si se prefiere copiarlo."""
+    import urllib.parse
+    dest = _correo_reembolsos()
+    url = f"mailto:{urllib.parse.quote(dest)}?subject={urllib.parse.quote(asunto)}&body={urllib.parse.quote(cuerpo)}"
+    with st.popover(etiqueta):
+        if not dest:
+            st.caption("Tip: agrega el secreto CORREO_REEMBOLSOS con el correo de quien reembolsa para que salga ya puesto el destinatario.")
+        st.link_button("✉️ Abrir en mi correo", url)
+        st.caption("O copia el texto:")
+        st.code(f"Asunto: {asunto}\n\n{cuerpo}", language=None)
+
+
 def _leer_estado(contenido: bytes, nombre: str, formato: str) -> pd.DataFrame:
     """Lee el estado de cuenta. En cuentas BBVA primero se prueba el formato «Detalle de movimientos» con columnas separadas
     (fechas sin encabezado, cargo y abono en columnas separadas; sirve para todas las cuentas BBVA); si el archivo no es de ese tipo, se usa el lector general."""
@@ -1688,14 +1718,23 @@ def _detalle_solicitud_enviada(sb, df: pd.DataFrame, r: dict, gastos_por_id: dic
     with st.container(border=True):
         st.markdown(f"{_tag_html('comprobado')} &nbsp; **🧾 Solicitud #{r['numero']}** · {r['situacion']}", unsafe_allow_html=True)
         a, b, c = st.columns(3)
+        sol_full = db.obtener_solicitud(sb, r["id"]) if revisor else {}
         a.write(f"**Empleado:** {r0.get('employee_name') or '—'}  \n**Request:** {r0.get('request_number') or '—'}")
         desc_ap = str(r0.get("solicitud_descripcion") or "").strip()
         a.markdown(f"📝 **Qué se gastó** (descripción del aplicante):  \n{desc_ap}" if desc_ap else "📝 *Sin descripción del aplicante*")
-        b.write(f"**Categoría:** {r0.get('categoria') or '—'}  \n**Material:** {r0.get('material') or '—'}")
+        _mat = r0.get('material')
+        _mat = "—" if _mat is None or str(_mat).strip().lower() in ("", "nan", "none") else _mat
+        b.write(f"**Categoría:** {r0.get('categoria') or '—'}  \n**Material:** {_mat}")
+        if revisor and sol_full:
+            b.write(f"**Días del gasto:** {sol_full.get('number_of_days') or 0}  \n**Número de personas:** {sol_full.get('number_of_people') or 0}  \n"
+                    f"**Fecha de la solicitud:** {sol_full.get('fecha') or '—'}")
         gs = [gastos_por_id[g] for g in dict.fromkeys(sub["gasto_id"].dropna()) if g in gastos_por_id]
         facturado = float(pd.to_numeric(sub.drop_duplicates("gasto_id")["suma_facturas"], errors="coerce").fillna(0).sum())
         c.write(f"**Total de cargos:** {money_md(r['monto'])}  \n**Facturas:** {money_md(facturado)}")
         c.markdown(("🟡 " if r["tiene_diferencia"] else "") + f"Diferencia: **{money_md(r['diferencia'])}**")
+        if revisor and sol_full:
+            com = str(sol_full.get("description") or "").strip()
+            st.info(f"💬 **Comentarios del comprobador:** {com}" if com else "💬 El comprobador no dejó comentarios.")
         st.markdown(f"**🏦 Movimientos del banco que forman esta comprobación ({len(movs)})**")
         st.dataframe(pd.DataFrame({"Fecha": movs["fecha"], "Descripción": movs["descripcion"], "Monto": movs["monto"].abs()}),
                      hide_index=True, use_container_width=True,
@@ -1705,7 +1744,15 @@ def _detalle_solicitud_enviada(sb, df: pd.DataFrame, r: dict, gastos_por_id: dic
                 st.warning(f"💱 **Factura con diferencia de tipo de cambio** (cotización en dólares, factura en pesos). "
                            f"Detalles del aplicante: {g.get('detalle_tc') or '—'}")
         for g in gs:
-            _bloque_devolucion(sb, g, revisor)
+            _bloque_devolucion(sb, g, revisor, sol_full, r)
+        if revisor and gs:
+            reemb_tot = sum(float(g["monto_estado"]) - float(g.get("devolucion_total") or 0) for g in gs)
+            dev_tot = sum(float(g.get("devolucion_total") or 0) for g in gs)
+            cuerpo = (f"Hola,\n\nSolicitud #{r['numero']} de {r0.get('employee_name') or '—'}: {str(sol_full.get('description') or '').strip() or 'sin comentarios'}.\n"
+                      f"Total de cargos: {money(r['monto'])}\nMonto a reembolsar: {money(reemb_tot)}\n"
+                      + (f"Monto que el empleado debe devolver: {money(dev_tot)}\n" if dev_tot > 0 else "")
+                      + "\nSaludos.")
+            _boton_correo("✉️ Correo a quien reembolsa", f"Reembolso petty cash · Solicitud #{r['numero']} · {r0.get('employee_name') or ''}", cuerpo, f"mail_{r['id']}")
         for g in gs:
             for f in g.get("facturas") or []:
                 cols = st.columns([3.2, 1.2, 1, 1.1] if revisor else [3.2, 1.2, 1])
@@ -1723,7 +1770,7 @@ def _detalle_solicitud_enviada(sb, df: pd.DataFrame, r: dict, gastos_por_id: dic
 TIPO_DEVOLUCION = {"tip_sin_comprobacion": "Tip sin comprobación", "sin_comprobacion_devolucion": "Sin comprobación, devolución"}
 
 
-def _bloque_devolucion(sb, g: dict, revisor: bool) -> None:
+def _bloque_devolucion(sb, g: dict, revisor: bool, sol: dict | None = None, r: dict | None = None) -> None:
     """Propina (con o sin comprobante) y devoluciones del colaborador de un gasto; el revisor puede marcar una devolución."""
     propina = float(g.get("propina") or 0)
     if propina > 0 and g.get("tip_adjunto"):
@@ -1755,6 +1802,26 @@ def _bloque_devolucion(sb, g: dict, revisor: bool) -> None:
             return
         if libre <= 0:
             return
+        sol = sol or {}
+        with st.popover("🧮 Ajustar monto a reembolsar"):
+            st.caption(f"Política: personas × ${TOPE_PERSONA:,.0f} + {PCT_PROPINA:.0f}% de propina. Lo que exceda se separa como devolución del empleado.")
+            pers = st.number_input("Personas", min_value=0, step=1, value=int(sol.get("number_of_people") or 0), key=f"aj_p_{g['id']}")
+            sug = min(calcular_reembolso_politica(pers), libre)
+            st.write(f"Según política: **{money_md(calcular_reembolso_politica(pers))}** · gasto disponible: {money_md(libre)}")
+            reemb = st.number_input("Monto a reembolsar (editable)", min_value=0.0, max_value=libre, value=float(sug), step=10.0, format="%.2f",
+                                    key=f"aj_m_{g['id']}_{pers}")
+            dev = round(libre - reemb, 2)
+            st.markdown(f"**El empleado debe devolver: {money_md(dev)}**")
+            nota_aj = st.text_area("Motivo (obligatorio)", value=f"Ajuste por política: {pers} persona(s) × ${TOPE_PERSONA:,.0f} + {PCT_PROPINA:.0f}% propina.",
+                                   key=f"aj_n_{g['id']}", height=80)
+            if st.button("Aplicar ajuste", type="primary", key=f"aj_b_{g['id']}", disabled=dev <= 0):
+                try:
+                    db.marcar_devolucion(sb, g["id"], dev, nota_aj)
+                    _nueva_tabla_rev()
+                    _flash(f"Se reembolsarán {money_md(reemb)}; {money_md(dev)} deberá devolverlo el empleado.")
+                    st.rerun()
+                except db.ErrorNube as e:
+                    st.error(str(e))
         with st.popover("↩️ Marcar «sin comprobación, devolución»"):
             st.caption("Separa del gasto el monto que el colaborador debe regresar a la cuenta de la empresa. Puede ser todo el gasto o una parte; "
                        "ese monto ya no entra al lote de pago.")
@@ -2787,6 +2854,10 @@ def _lotes_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict]) 
                                  "Cargo": float(g["monto_estado"]), "Facturas": float(g["suma_facturas"]), "Diferencia": float(g["diferencia"])} for g in gastos])
             st.dataframe(det, hide_index=True, use_container_width=True,
                          column_config={c: st.column_config.NumberColumn(c, format="$%.2f") for c in ("Cargo", "Facturas", "Diferencia")})
+        if gastos:
+            lineas = "\n".join(f"- Sol. #{g['solicitud'].get('numero')} · {g['solicitud'].get('employee_name') or '—'}: {money(float(g['monto_estado']) - float(g.get('devolucion_total') or 0))}" for g in gastos)
+            _boton_correo("✉️ Correo a quien reembolsa", f"Lote de reembolso {etiqueta} · {money(lote['monto'])}",
+                          f"Hola,\n\nSe solicita el reembolso del lote {etiqueta} por {money(lote['monto'])}:\n{lineas}\n\n(Se adjunta el Excel del lote.)\n\nSaludos.", f"mail_lote_{lote['id']}")
         st.download_button("⬇️ Excel del lote (para tesorería)", _excel_lote(lote, nombre_cta.get(lote["cuenta_id"], ""), mes.get(lote["periodo_id"], ""), gastos),
                            file_name=f"Lote_{nombre_cta.get(lote['cuenta_id'], '').replace(' ', '_')}_{mes.get(lote['periodo_id'], '')}_{lote['numero']}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"xl_lote_{lote['id']}")
