@@ -25,7 +25,7 @@ import nube_db as db
 import reportes_nube as reportes
 import sat_cfdi
 import pdf_estado
-from bank import BankStatementError, cargar_estado_cuenta
+from bank import BankStatementError, _corregir_mojibake, _leer_crudo, _limpiar_comillas_df, cargar_estado_cuenta
 from catalog import CATEGORIAS_SOLICITUD_DEFAULT, EMPLEADOS_DEFAULT, MATERIALES_DEFAULT
 from cfdi import CFDIParseError, parse_cfdi
 from matching import DIFERENCIA_ACEPTABLE, resumen_gasto_bitacora
@@ -40,6 +40,28 @@ ESTADOS_SOLICITUD = {
     "en_lote": "🔒 En lote cerrado", "pagado": "✅ Pagado",
 }
 EDITABLES = ("borrador", "con_pendientes")
+ETQ_POR_REVISOR = "✅ Comprobado por el revisor"
+
+
+def _etq_estado_sol(estado: str, por_revisor: bool = False) -> str:
+    """Texto del estado de una solicitud; si la comprobó el revisor lo dice."""
+    if por_revisor and estado in ("borrador", "enviado_revision"):
+        return ETQ_POR_REVISOR
+    base = ESTADOS_SOLICITUD.get(estado, estado)
+    return f"{base} · comprobado por el revisor" if por_revisor else base
+
+
+def _usa_concepto_banco(cuenta: dict) -> bool:
+    """El «Concepto» del estado de cuenta se muestra al comprobar solo en la cuenta de Santander (HR)."""
+    return str((cuenta or {}).get("banco") or "").strip().lower() == "santander"
+
+
+def _con_concepto(df: pd.DataFrame, cols: list[str], cuenta: dict) -> tuple[list[str], dict]:
+    """Agrega la columna «Concepto del banco» a una tabla de movimientos (solo HR Santander y solo si hay datos)."""
+    if _usa_concepto_banco(cuenta) and "concepto_banco" in df.columns and df["concepto_banco"].fillna("").astype(str).str.strip().ne("").any():
+        i = cols.index("descripcion") + 1 if "descripcion" in cols else len(cols)
+        return cols[:i] + ["concepto_banco"] + cols[i:], {"concepto_banco": "Concepto del banco"}
+    return cols, {}
 
 st.set_page_config(page_title="Caja Chica — nube", page_icon="💼", layout="wide")
 estilos.aplicar()
@@ -283,7 +305,24 @@ def _leer_estado(contenido: bytes, nombre: str, formato: str) -> pd.DataFrame:
             pass
         except bbva_detalle.ErrorEstadoBBVA as e:
             raise BankStatementError(str(e))
-    return cargar_estado_cuenta(contenido, nombre, formato)
+    df = cargar_estado_cuenta(contenido, nombre, formato)
+    if str(formato).strip().upper().startswith("SANTANDER"):
+        df = _con_concepto_banco(df, contenido, nombre)
+    return df
+
+
+def _con_concepto_banco(df: pd.DataFrame, contenido: bytes, nombre: str) -> pd.DataFrame:
+    """Santander: conserva la columna «Concepto» del archivo (el lector general la usa como descripción y no la guarda aparte)."""
+    try:
+        crudo = _limpiar_comillas_df(_leer_crudo(contenido, nombre))
+    except Exception:
+        return df
+    col = next((c for c in crudo.columns if "concepto" in str(_corregir_mojibake(c)).strip().lower()), None)
+    if col is None or len(crudo) != len(df):
+        return df
+    out = df.copy()
+    out["Concepto"] = crudo[col].map(lambda v: "" if pd.isna(v) else str(v).strip()).values
+    return out
 
 
 def _periodo_de(sb, fecha: datetime.date) -> str:
@@ -618,7 +657,7 @@ def _detalle_registro(sb, cuenta: dict, periodo: dict, cerrado: bool, r: dict, s
             return
         gs = gastos_por_sol.get(s["id"], [])
         editable = s["estado"] in EDITABLES and not cerrado
-        st.markdown(f"{etiqueta} &nbsp; **Solicitud #{s['numero']}** · {s['fecha']} · {ESTADOS_SOLICITUD.get(s['estado'], s['estado'])}", unsafe_allow_html=True)
+        st.markdown(f"{etiqueta} &nbsp; **Solicitud #{s['numero']}** · {s['fecha']} · {_etq_estado_sol(s['estado'], bool(s.get('comprobado_por_revisor')))}", unsafe_allow_html=True)
         d1, d2, d3 = st.columns(3)
         d1.write(f"**Categoría:** {s.get('category') or '—'}  \n**Material:** {s.get('material') or '—'}")
         d2.write(f"**Empleado:** {s.get('employee_name') or '—'}  \n**Request:** {s.get('request_number') or '—'}")
@@ -821,14 +860,18 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
             elif otros:
                 st.caption(f"Mostrando {mes_sel}. Hay {otros} movimiento(s) pendiente(s) en otros meses.")
         if texto.strip():
-            vista = vista[vista["descripcion"].str.contains(texto.strip(), case=False, na=False)]
+            _txt = vista["descripcion"].fillna("")
+            if "concepto_banco" in vista.columns and _usa_concepto_banco(cuenta):
+                _txt = _txt + " " + vista["concepto_banco"].fillna("").astype(str)
+            vista = vista[_txt.str.contains(texto.strip(), case=False, na=False, regex=False)]
         if cerca and float(sol["monto_tentativo"] or 0) > 0:
             vista = vista.assign(_d=(vista["monto"].abs() - float(sol["monto_tentativo"])).abs()).sort_values(["_d", "fecha", "id"], kind="stable").drop(columns="_d")
         vista = vista.reset_index(drop=True)   # el orden viene fijo de la base de datos (fecha, creado_en, id)
+        _cols, _cfg = _con_concepto(vista, ["fecha", "descripcion", "monto", "saldo"], cuenta)
         ev = st.dataframe(
-            vista[["fecha", "descripcion", "monto", "saldo"]], hide_index=True, use_container_width=True,
+            vista[_cols], hide_index=True, use_container_width=True,
             on_select="rerun", selection_mode="multi-row", key=f"cmp_tabla_{mes_sel}_{_firma(vista['id'])}",
-            column_config={"fecha": "Fecha", "descripcion": "Descripción",
+            column_config={"fecha": "Fecha", "descripcion": "Descripción", **_cfg,
                            "monto": st.column_config.NumberColumn("Monto", format="$%.2f"), "saldo": st.column_config.NumberColumn("Saldo", format="$%.2f")})
         filas = [i for i in (ev.selection.rows if ev and ev.selection else []) if i < len(vista)]
         if filas:
@@ -847,8 +890,9 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
         return
     monto_cargo = round(float(movs["monto"].abs().sum()), 2)
     st.markdown("#### Paso 1 · Gasto elegido")
-    st.dataframe(movs[["fecha", "descripcion", "monto"]], hide_index=True, use_container_width=True,
-                 column_config={"fecha": "Fecha", "descripcion": "Descripción", "monto": st.column_config.NumberColumn("Monto", format="$%.2f")})
+    _cols1, _cfg1 = _con_concepto(movs, ["fecha", "descripcion", "monto"], cuenta)
+    st.dataframe(movs[_cols1], hide_index=True, use_container_width=True,
+                 column_config={"fecha": "Fecha", "descripcion": "Descripción", **_cfg1, "monto": st.column_config.NumberColumn("Monto", format="$%.2f")})
     if st.button("Cambiar selección", key="cmp_cambiar"):
         st.session_state.pop("cmp_movs", None)
         _rerun_ventana()
@@ -1102,12 +1146,15 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
             return
         _limpiar_comprobacion()
         _nueva_tabla()
-        if area:
-            try:
-                db.enviar_a_revision(sb, sol.get("id") or sol_nueva_id)
-                _flash("Gasto del área comprobado y enviado a revisión: ya aparece en la cola de revisión para darle visto bueno.")
+        es_revisor = (st.session_state.get("perfil") or {}).get("rol") == "revisor"
+        propia = bool(sol_nueva_id) or str(sol.get("applicant_id")) == str(st.session_state.get("user_id"))
+        if es_revisor and (area or propia):
+            try:   # lo que comprueba el revisor no se queda en borrador: pasa directo, marcado «comprobado por el revisor»
+                db.enviar_comprobado_revisor(sb, sol.get("id") or sol_nueva_id)
+                _flash("Gasto comprobado por el revisor: ya aparece como «Comprobado por el revisor» en la cola de revisión, listo para el visto bueno.")
             except db.ErrorNube as e_env:
-                _flash(f"Gasto del área comprobado, pero no se pudo enviar a revisión automáticamente ({e_env}). Quedó en borrador.", "warning")
+                _flash(f"Gasto comprobado, pero no se pudo pasar a «Comprobado por el revisor» ({e_env}). "
+                       "Si dice que falta una función, corre el script 027 en Supabase.", "warning")
             _nueva_tabla_rev()
         else:
             _flash("Gasto guardado. Cuando termines la solicitud, envíala a revisión.")
@@ -1243,7 +1290,9 @@ def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
                 st.session_state.pop("txt_estado", None)
                 _flash(f"{r['nuevos']} movimiento(s) nuevo(s); {r['ya_existian']} ya estaban cargados"
                        + (f" ({r['con_otra_descripcion']} coincidieron por fecha, monto y saldo con movimientos ya cargados aunque la descripción cambió)" if r.get("con_otra_descripcion") else "")
-                       + (f"; {r['sin_fecha_o_monto']} omitido(s) por no tener fecha o monto válido" if r["sin_fecha_o_monto"] else "") + ".")
+                       + (f"; {r['sin_fecha_o_monto']} omitido(s) por no tener fecha o monto válido" if r["sin_fecha_o_monto"] else "")
+                       + (f"; se completó el concepto del banco en {r['conceptos_completados']} movimiento(s) ya cargados" if r.get("conceptos_completados") else "")
+                       + ("; ojo: el archivo de Santander no trae una columna «Concepto»" if _usa_concepto_banco(cuenta) and "Concepto" not in df.columns else "") + ".")
                 st.rerun()
             except BankStatementError as e:
                 st.error(f"No se pudo leer el estado de cuenta: {e}")
@@ -2005,7 +2054,7 @@ def _detalle_movimiento(sb, df: pd.DataFrame, idx, r, g: dict | None, cuenta: di
         return
     # comprobado
     b.markdown(f"**🧾 Solicitud #{int(r['solicitud_numero'])}**")
-    b.write(ESTADOS_SOLICITUD.get(r["solicitud_estado"], r["solicitud_estado"]))
+    b.write(_etq_estado_sol(r["solicitud_estado"], str(r["solicitud_id"]) in _solicitudes_por_revisor(sb, cuenta["id"])))
     extra = [x for x in (r.get("employee_name"), r.get("request_number")) if x]
     if extra:
         b.caption(" · ".join(str(x) for x in extra))
@@ -2035,6 +2084,15 @@ def _detalle_movimiento(sb, df: pd.DataFrame, idx, r, g: dict | None, cuenta: di
 # ======================================================================
 # Panel de pendientes (arriba) y búsqueda de pagos (aplicante)
 # ======================================================================
+def _solicitudes_por_revisor(sb, cuenta_id: str) -> set[str]:
+    """Ids (texto) de las solicitudes que comprobó el revisor en esa cuenta."""
+    try:
+        return {str(x) for x in _cache_corto(("por_rev", cuenta_id, st.session_state.get("rev_ver", 0)), 60,
+                                             lambda: db.solicitudes_por_revisor(sb, cuenta_id))}
+    except db.ErrorNube:
+        return set()
+
+
 def _cache_corto(clave: tuple, ttl: int, calcular):
     """Guarda un resultado en la sesión por `ttl` segundos (se renueva solo si cambia la clave)."""
     import time
@@ -2233,6 +2291,11 @@ def _cola_revision(sb, cuenta: dict, periodo: dict) -> None:
     for e in env_g:
         envio_de[e["solicitud_id"]] = max(envio_de.get(e["solicitud_id"], 0), int(e["envio_numero"]))
     filas = [{**f, "envio": envio_de.get(f["id"])} for f in reportes.filas_desglose(df, gastos) if f["tipo"] == "solicitud"]
+    por_rev = {str(x["id"]) for x in sols if x.get("comprobado_por_revisor")}
+    for f in filas:   # lo que comprobó el revisor lleva su propia etiqueta en «Situación»
+        if str(f["id"]) in por_rev:
+            f["situacion"] = (ETQ_POR_REVISOR if f["solicitud_estado"] == "enviado_revision"
+                              else f"{f['situacion']} · comprobado por el revisor")
     # Solicitudes abiertas (borrador / sin gasto) no tienen movimiento ligado y no aparecen aquí.
 
     # ---- Tarjetas ----

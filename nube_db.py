@@ -236,7 +236,10 @@ def movimientos_desde_df(df: pd.DataFrame) -> tuple[list[dict], int]:
         llave = (fecha.date().isoformat(), descripcion, round(float(monto), 2))
         vistos[llave] = vistos.get(llave, 0) + 1
         saldo = r.get("Saldo")
+        concepto = r.get("Concepto") if "Concepto" in df.columns else None
+        concepto = None if concepto is None or pd.isna(concepto) or not str(concepto).strip() else str(concepto).strip()
         filas.append({
+            **({"concepto_banco": concepto} if concepto else {}),
             "fecha": llave[0],
             "descripcion": descripcion or "(sin descripción)",
             "monto": llave[2],
@@ -305,6 +308,30 @@ def _filtrar_nuevos(filas: list[dict], existentes: list[dict]) -> tuple[list[dic
     return nuevas, ya_exactas, otra
 
 
+def _conceptos_por_completar(filas: list[dict], existentes: list[dict]) -> list[dict]:
+    """[{id, c}] de movimientos ya cargados que no tienen concepto del banco y que coinciden con una fila del archivo
+    (misma fecha, descripción, monto y repetición; o misma fecha, monto y saldo)."""
+    sin = [e for e in existentes if not (e.get("concepto_banco") or "").strip()]
+    por_llave = {(e["fecha"], e["descripcion"], round(float(e["monto"]), 2), int(e["ocurrencia"])): e for e in sin}
+    por_saldo = {}
+    for e in sin:
+        if e.get("saldo") is not None:
+            por_saldo.setdefault((e["fecha"], round(float(e["monto"]), 2), round(float(e["saldo"]), 2)), e)
+    usados: set[str] = set()
+    out: list[dict] = []
+    for f in filas:
+        c = f.get("concepto_banco")
+        if not c:
+            continue
+        e = por_llave.get((f["fecha"], f["descripcion"], f["monto"], f["ocurrencia"]))
+        if e is None and f.get("saldo") is not None:
+            e = por_saldo.get((f["fecha"], f["monto"], f["saldo"]))
+        if e is not None and e["id"] not in usados:
+            usados.add(e["id"])
+            out.append({"id": e["id"], "c": c})
+    return out
+
+
 def subir_estado_cuenta(sb, cuenta_id: str, df: pd.DataFrame) -> dict[str, int]:
     """Inserta solo los movimientos que todavía no existen (ver `_filtrar_nuevos`: por fecha+monto+saldo aunque cambie la descripción).
     Cada movimiento se liga al periodo (mes) de su propia fecha."""
@@ -313,10 +340,23 @@ def subir_estado_cuenta(sb, cuenta_id: str, df: pd.DataFrame) -> dict[str, int]:
         raise ErrorNube("No se encontraron movimientos con fecha y monto válidos.")
     fmin, fmax = min(f["fecha"] for f in filas), max(f["fecha"] for f in filas)
 
+    con_concepto = any(f.get("concepto_banco") for f in filas)
+    columnas = "id,fecha,descripcion,monto,saldo,ocurrencia" + (",concepto_banco" if con_concepto else "")
+
     def construir():
-        return (sb.table("movimientos").select("id,fecha,descripcion,monto,saldo,ocurrencia").eq("cuenta_id", cuenta_id)
+        return (sb.table("movimientos").select(columnas).eq("cuenta_id", cuenta_id)
                 .gte("fecha", fmin).lte("fecha", fmax).order("fecha").order("id"))
-    existentes = _paginado(construir)
+    try:
+        existentes = _paginado(construir)
+    except ErrorNube as e:
+        if con_concepto and "concepto_banco" in str(e):
+            raise ErrorNube("Falta correr el script 027 en Supabase (agrega la columna del concepto del banco).") from e
+        raise
+    completados = 0
+    if con_concepto:   # movimientos ya cargados sin concepto: se les completa (sin tocar nada más)
+        faltan = _conceptos_por_completar(filas, existentes)
+        for i in range(0, len(faltan), 300):
+            completados += int(_ejecutar(sb.rpc("completar_conceptos", {"p_cuenta": cuenta_id, "p_items": faltan[i:i + 300]})) or 0)
     nuevas, ya_exactas, otra = _filtrar_nuevos(filas, existentes)
     periodos: dict[tuple[int, int], str] = {}
     for f in nuevas:
@@ -332,7 +372,7 @@ def subir_estado_cuenta(sb, cuenta_id: str, df: pd.DataFrame) -> dict[str, int]:
             lote, on_conflict="cuenta_id,fecha,descripcion,monto,ocurrencia", ignore_duplicates=True))
         insertados_n += len(insertados or [])
     return {"nuevos": insertados_n, "ya_existian": len(filas) - insertados_n, "sin_fecha_o_monto": descartadas,
-            "con_otra_descripcion": otra}
+            "con_otra_descripcion": otra, "conceptos_completados": completados}
 
 
 def listar_movimientos(sb, cuenta_id: str, estado: "str | list[str] | None" = None,
@@ -348,7 +388,7 @@ def listar_movimientos(sb, cuenta_id: str, estado: "str | list[str] | None" = No
         # `creado_en` es igual para todos los movimientos cargados en un mismo archivo: `id` desempata para que el orden sea siempre el mismo
         return q.order("fecha", desc=False).order("creado_en", desc=False).order("id", desc=False)
     filas = _paginado(construir)
-    cols = ["id", "fecha", "descripcion", "monto", "saldo", "estado", "periodo_id", "ocurrencia", "motivo_espera", "espera_desde", "nota_revisor"]
+    cols = ["id", "fecha", "descripcion", "monto", "saldo", "estado", "periodo_id", "ocurrencia", "motivo_espera", "espera_desde", "nota_revisor", "concepto_banco"]
     df = pd.DataFrame(filas, columns=cols) if filas else pd.DataFrame(columns=cols)
     if not df.empty:
         df["monto"] = df["monto"].astype(float)
@@ -413,6 +453,16 @@ def obtener_solicitud(sb, solicitud_id: str) -> dict:
     """Una solicitud con todos sus campos (días, personas, comentarios...)."""
     filas = _ejecutar(sb.table("solicitudes").select("*").eq("id", solicitud_id)) or []
     return filas[0] if filas else {}
+
+
+def enviar_comprobado_revisor(sb, solicitud_id: str) -> None:
+    """El revisor envía a revisión la solicitud que él mismo comprobó (queda marcada «comprobado por el revisor»). Requiere el script 027."""
+    _ejecutar(sb.rpc("enviar_comprobado_revisor", {"p_solicitud": solicitud_id}))
+
+
+def solicitudes_por_revisor(sb, cuenta_id: str) -> list[str]:
+    filas = _ejecutar(sb.table("solicitudes").select("id").eq("cuenta_id", cuenta_id).eq("comprobado_por_revisor", True)) or []
+    return [f["id"] for f in filas]
 
 
 def eliminar_solicitud(sb, solicitud_id: str) -> None:
