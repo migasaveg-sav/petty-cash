@@ -400,6 +400,12 @@ def actualizar_solicitud(sb, solicitud_id: str, cambios: dict) -> None:
     _ejecutar(sb.table("solicitudes").update(cambios).eq("id", solicitud_id))
 
 
+def obtener_solicitud(sb, solicitud_id: str) -> dict:
+    """Una solicitud con todos sus campos (días, personas, comentarios...)."""
+    filas = _ejecutar(sb.table("solicitudes").select("*").eq("id", solicitud_id)) or []
+    return filas[0] if filas else {}
+
+
 def eliminar_solicitud(sb, solicitud_id: str) -> None:
     filas = _ejecutar(sb.table("solicitudes").update({"eliminado": True}).eq("id", solicitud_id))
     if not filas:
