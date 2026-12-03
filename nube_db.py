@@ -135,6 +135,15 @@ def listar_cuentas(sb) -> list[dict]:
     return _ejecutar(sb.table("cuentas").select("*").order("nombre")) or []
 
 
+def cuentas_de_consulta(sb) -> list[dict]:
+    """Cuentas que el usuario de consulta tiene asignadas."""
+    return _ejecutar(sb.rpc("cuentas_de_consulta", {})) or []
+
+
+def fijar_cuenta_activa(sb, cuenta_id: str) -> None:
+    _ejecutar(sb.rpc("fijar_cuenta_activa", {"p_cuenta": cuenta_id}))
+
+
 def tolerancia(sb, por_defecto: float = 0.50) -> float:
     filas = _ejecutar(sb.table("configuracion").select("valor").eq("clave", "diferencia_aceptable"))
     return float(filas[0]["valor"]) if filas else por_defecto

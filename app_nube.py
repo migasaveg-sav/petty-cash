@@ -45,6 +45,47 @@ st.set_page_config(page_title="Caja Chica — nube", page_icon="💼", layout="w
 estilos.aplicar()
 
 
+# ----------------------------------------------------------------------
+# Modo «solo lectura» (usuario de consulta mirando la vista del revisor)
+# ----------------------------------------------------------------------
+def _solo_lectura() -> bool:
+    return bool(st.session_state.get("_solo_lectura"))
+
+
+def _instalar_solo_lectura() -> None:
+    """Desactiva TODOS los botones de acción mientras la sesión esté en modo solo lectura.
+
+    El parche se instala una sola vez para todo el proceso, pero cada llamada decide con el estado de SU sesión,
+    así que no afecta a otros usuarios conectados. La seguridad real está en la base de datos (RLS y funciones
+    solo para revisor); esto solo evita que se vean botones que no van a funcionar."""
+    from streamlit.delta_generator import DeltaGenerator as DG
+    if getattr(DG, "_ro_instalado", False):
+        return
+    orig_btn, orig_fsb = DG.button, DG.form_submit_button
+
+    def boton(self, *a, **k):
+        if _solo_lectura():
+            k["disabled"] = True
+            orig_btn(self, *a, **k)
+            return False
+        return orig_btn(self, *a, **k)
+
+    def boton_form(self, *a, **k):
+        if _solo_lectura():
+            k["disabled"] = True
+            orig_fsb(self, *a, **k)
+            return False
+        return orig_fsb(self, *a, **k)
+
+    DG.button, DG.form_submit_button = boton, boton_form
+    st.button = lambda *a, **k: boton(st._main, *a, **k)
+    st.form_submit_button = lambda *a, **k: boton_form(st._main, *a, **k)
+    DG._ro_instalado = True
+
+
+_instalar_solo_lectura()
+
+
 def money(x) -> str:
     v = float(x or 0)
     return f"-${abs(v):,.2f}" if v < 0 else f"${v:,.2f}"
@@ -2147,7 +2188,8 @@ def _vista_revisor(sb) -> None:
     nombres = [c["nombre"] for c in cuentas]
     with st.sidebar:
         st.markdown('<div class="sidebar-header"><div class="sidebar-header-icon">🧮</div><span>Revisor</span></div>', unsafe_allow_html=True)
-        cuenta = cuentas[nombres.index(st.selectbox("Cuenta", nombres, key="rev_cuenta"))]
+        _sel_cuenta = st.selectbox("Cuenta", nombres, key="rev_cuenta")
+        cuenta = next((c for c in cuentas if c["nombre"] == _sel_cuenta), cuentas[0])
         sel = st.selectbox("Mes", etiquetas, index=_idx("rev_mes", etiquetas.index(actual) if actual in etiquetas else 0), key="rev_mes")
         periodo = periodos[etiquetas.index(sel)]
         if cuenta.get("limite_reembolso"):
@@ -3111,6 +3153,56 @@ def _resumen_revisor(sb, cuentas: list[dict], periodo: dict) -> None:
 
 
 # ======================================================================
+# Usuario de consulta + comprobador (varias cuentas, una activa a la vez)
+# ======================================================================
+MODO_CONSULTA = "👁️ Consulta (solo lectura)"
+MODO_COMPROBAR = "🧾 Comprobar"
+
+
+def _preparar_consulta(sb, perfil: dict) -> dict | None:
+    """Fija en la base de datos la cuenta activa elegida y devuelve el perfil con esa cuenta."""
+    if "_cuentas_consulta" not in st.session_state:
+        st.session_state["_cuentas_consulta"] = db.cuentas_de_consulta(sb)
+    cuentas = st.session_state["_cuentas_consulta"]
+    if not cuentas:
+        st.warning("Tu usuario de consulta todavía no tiene cuentas asignadas. Pide al revisor que las configure.")
+        return None
+    ids = [c["id"] for c in cuentas]
+    activa = st.session_state.get("_cuenta_consulta")
+    if activa not in ids:
+        activa = perfil.get("cuenta_activa") if perfil.get("cuenta_activa") in ids else ids[0]
+    if perfil.get("cuenta_activa") != activa:
+        db.fijar_cuenta_activa(sb, activa)
+        st.session_state.perfil = {**perfil, "cuenta_activa": activa}
+        for k in ("_cuentas", "_cuenta", "rev_cuenta"):
+            st.session_state.pop(k, None)
+    st.session_state["_cuenta_consulta"] = activa
+    return {**st.session_state.perfil, "cuenta_id": activa}
+
+
+def _barra_consulta(sb) -> bool:
+    """Selector de cuenta y de modo. Devuelve True si está en modo «Consulta» (solo lectura)."""
+    cuentas = st.session_state["_cuentas_consulta"]
+    nombres = {c["id"]: c["nombre"] for c in cuentas}
+    c1, c2 = st.columns([2, 3])
+    nueva = c1.selectbox("Cuenta", list(nombres), format_func=nombres.get, key="cons_cuenta",
+                         index=list(nombres).index(st.session_state["_cuenta_consulta"]))
+    modo = c2.radio("Modo", [MODO_CONSULTA, MODO_COMPROBAR], horizontal=True, key="cons_modo")
+    if modo != st.session_state.get("_cons_modo_ult"):
+        st.session_state["_cons_modo_ult"] = modo
+        st.session_state.pop("comprobando", None)   # no arrastrar una ventana de comprobación a la otra vista
+    if nueva != st.session_state["_cuenta_consulta"]:
+        st.session_state["_cuenta_consulta"] = nueva
+        st.session_state.pop("comprobando", None)
+        st.rerun()
+    if modo == MODO_CONSULTA:
+        st.caption("Estás viendo la vista del revisor en **solo lectura**: puedes consultar y descargar, pero no cambiar nada. "
+                   "Para comprobar gastos cambia a «Comprobar».")
+    st.divider()
+    return modo == MODO_CONSULTA
+
+
+# ======================================================================
 # Principal
 # ======================================================================
 def main() -> None:
@@ -3143,7 +3235,14 @@ def main() -> None:
             _salir(sb)
         return
 
+    st.session_state["_solo_lectura"] = False
+    if perfil and perfil["rol"] == "consulta":
+        perfil = _preparar_consulta(sb, perfil)
+        if perfil is None:
+            return
     if perfil and perfil.get("cuenta_id"):
+        if st.session_state.get("_cuenta", {}).get("id") != perfil["cuenta_id"]:
+            st.session_state.pop("_cuenta", None)
         if "_cuenta" not in st.session_state:
             st.session_state._cuenta = db.cargar_cuenta(sb, perfil["cuenta_id"])
         cuenta = st.session_state._cuenta
@@ -3153,7 +3252,8 @@ def main() -> None:
     cab = st.columns([5, 2, 1])
     cab[0].markdown(estilos.encabezado(), unsafe_allow_html=True)
     if perfil:
-        rol_txt = "Revisor" if perfil["rol"] == "revisor" else "Aplicante · " + (cuenta["nombre"] if cuenta else "")
+        rol_txt = ("Revisor" if perfil["rol"] == "revisor" else
+                   ("Consulta y comprobación · " if perfil["rol"] == "consulta" else "Aplicante · ") + (cuenta["nombre"] if cuenta else ""))
         cab[1].markdown(f'<div class="usuario-chip"><b>{perfil["nombre"]}</b><br><small>{rol_txt}</small></div>', unsafe_allow_html=True)
     if cab[2].button("Salir", key="salir"):
         _salir(sb)
@@ -3165,8 +3265,13 @@ def main() -> None:
     if perfil["rol"] == "revisor":
         _vista_revisor(sb)
         return
+    if perfil["rol"] == "consulta":
+        if _barra_consulta(sb):
+            st.session_state["_solo_lectura"] = True
+            _vista_revisor(sb)
+            return
 
-    # ---- aplicante ----
+    # ---- aplicante (y usuario de consulta en modo «Comprobar») ----
     hoy = hoy_cdmx()
     if st.session_state.get("_periodos_dia") != hoy.isoformat() or "_periodos" not in st.session_state:
         db.obtener_o_crear_periodo(sb, hoy.year, hoy.month)
