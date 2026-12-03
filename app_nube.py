@@ -1638,6 +1638,7 @@ def _lotes_pago_aplicante(sb, cuenta: dict, periodos: list[dict], periodo: dict 
         elif _pagado_de(lote) > 0:
             st.info(f"Pago parcial: se han pagado {money_md(_pagado_de(lote))} de {money_md(lote['monto'])}. Saldo pendiente: {money_md(_saldo_de(lote))}.")
         _historial_pagos(sb, lote)
+        _quitar_pagos_lote(sb, lote)
         if gastos:
             st.dataframe(pd.DataFrame([{"Sol. #": g["solicitud"].get("numero"), "Descripción": g["solicitud"].get("description") or "",
                                         "Empleado": g["solicitud"].get("employee_name") or "", "Categoría": g.get("categoria") or "",
@@ -2682,6 +2683,99 @@ def _excel_lote(lote: dict, cuenta_nombre: str, etiqueta_mes: str, gastos: list[
     return buf.getvalue()
 
 
+def _abrir_ventana_aplicar_pagos(sb, lote: dict, etiqueta: str) -> None:
+    def _contenido() -> None:
+        _pantalla_aplicar_pagos(sb, lote, etiqueta)
+    st.dialog("💳 Aplicar pagos al lote", width="large")(_contenido)()
+
+
+def _pantalla_aplicar_pagos(sb, lote: dict, etiqueta: str) -> None:
+    """Ventana: elegir pagos ya registrados (y cuánto de cada uno) para saldar el lote."""
+    st.markdown(f"**{etiqueta}**")
+    q = st.columns(3)
+    q[0].metric("Monto del lote", money_md(lote["monto"]))
+    q[1].metric("Ya aplicado", money_md(_pagado_de(lote)))
+    q[2].metric("Saldo por cubrir", money_md(_saldo_de(lote)))
+    try:
+        pagos = db.listar_pagos_cuenta(sb, lote["cuenta_id"])
+        aplicados = db.listar_pagos_aplicados(sb, lote["cuenta_id"])
+    except Exception:
+        st.error("Falta correr el script 028 en Supabase (aplicar pagos a lotes).")
+        return
+    usado: dict[str, float] = {}
+    for a in aplicados:
+        usado[a["pago_id"]] = usado.get(a["pago_id"], 0.0) + float(a["monto"])
+    disp = [{**p, "_disp": round(float(p["monto"]) - usado.get(p["id"], 0.0), 2)} for p in pagos]
+    disp = [p for p in disp if p["_disp"] > 0.004]
+    if not disp:
+        st.info("No hay pagos con saldo disponible en esta cuenta. Regístralos primero en **💳 Pagos y reembolsos**.")
+        return
+    st.caption("Selecciona uno o varios pagos. Si un pago es mayor a lo que falta, puedes aplicar solo una parte y el resto queda disponible para otro lote.")
+    tabla = pd.DataFrame([{"Fecha": p["fecha_pago"], "AP/PY": p["referencia"], "Mes": p.get("mes") or "", "Monto del pago": float(p["monto"]),
+                           "Disponible": p["_disp"], "Nota": p.get("nota") or ""} for p in disp])
+    ev = st.dataframe(tabla, hide_index=True, use_container_width=True, on_select="rerun", selection_mode="multi-row",
+                      key=f"ap_tabla_{lote['id']}", height=min(36 * (len(tabla) + 1) + 4, 300),
+                      column_config={c: st.column_config.NumberColumn(c, format="$%.2f") for c in ("Monto del pago", "Disponible")})
+    sel = [i for i in (ev.selection.rows if ev and ev.selection else []) if i < len(disp)]
+    if not sel:
+        return
+    restante = _saldo_de(lote)
+    aplic: list[dict] = []
+    for i in sel:
+        p = disp[i]
+        sug = round(max(min(p["_disp"], restante), 0.0), 2)
+        restante = round(restante - sug, 2)
+        m = st.number_input(f"Monto a aplicar de {p['referencia']} (disponible {money(p['_disp'])})", min_value=0.0, max_value=float(p["_disp"]),
+                            value=float(sug), step=100.0, format="%.2f", key=f"ap_m_{lote['id']}_{p['id']}")
+        aplic.append({"pago_id": p["id"], "monto": m})
+    total = round(sum(a["monto"] for a in aplic), 2)
+    falta = round(_saldo_de(lote) - total, 2)
+    if falta > 0.005:
+        st.warning(f"Aplicarás {money(total)}: el lote quedará con **pago parcial** (faltan {money(falta)}).")
+    elif falta < -0.005:
+        st.error(f"Aplicarás {money(total)}, que excede el saldo del lote por {money(-falta)}. Reduce algún monto.")
+    else:
+        st.success(f"Aplicarás {money(total)}: el lote quedará **pagado** y sus solicitudes pasarán a «Pagado».")
+    if st.button("Aplicar y actualizar lote", key=f"ap_ok_{lote['id']}", type="primary", disabled=total <= 0 or falta < -0.005):
+        try:
+            r = db.aplicar_pagos_a_lote(sb, lote["id"], aplic)
+        except db.ErrorNube as e:
+            st.error(str(e))
+            return
+        _nueva_tabla_rev()
+        _flash("Lote pagado: quedó saldado." if r == "pagado" else "Pagos aplicados: el lote queda con pago parcial.")
+        st.rerun()
+
+
+def _quitar_pagos_lote(sb, lote: dict) -> None:
+    """Pagos aplicados a este lote, con opción de quitar uno aplicado por error."""
+    try:
+        aplicados = [a for a in db.listar_pagos_aplicados(sb, lote["cuenta_id"]) if a["lote_id"] == lote["id"]]
+        pagos = {p["id"]: p for p in db.listar_pagos_cuenta(sb, lote["cuenta_id"], incluir_anulados=True)}
+    except Exception:
+        return
+    if not aplicados:
+        return
+    st.markdown("**🧾 Pagos aplicados a este lote**")
+    st.dataframe(pd.DataFrame([{"Fecha": (pagos.get(a["pago_id"]) or {}).get("fecha_pago", ""), "AP/PY": (pagos.get(a["pago_id"]) or {}).get("referencia", ""),
+                                "Aplicado": float(a["monto"]), "Origen": "Historial" if a.get("origen") == "historial" else "Manual"} for a in aplicados]),
+                 hide_index=True, use_container_width=True, column_config={"Aplicado": st.column_config.NumberColumn("Aplicado", format="$%.2f")})
+    manuales = [a for a in aplicados if a.get("origen") != "historial"]
+    if manuales:
+        with st.expander("Quitar un pago de este lote"):
+            op = {f"{(pagos.get(a['pago_id']) or {}).get('referencia', '')} · {money(float(a['monto']))}": a for a in manuales}
+            e = st.selectbox("Pago", list(op), key=f"qp_s_{lote['id']}")
+            mot = st.text_input("Motivo (obligatorio)", key=f"qp_m_{lote['id']}")
+            if st.button("Quitar del lote", key=f"qp_b_{lote['id']}"):
+                try:
+                    db.quitar_pago_de_lote(sb, op[e]["pago_id"], lote["id"], mot)
+                    _nueva_tabla_rev()
+                    _flash("Pago quitado del lote.")
+                    st.rerun()
+                except db.ErrorNube as ex:
+                    st.error(str(ex))
+
+
 def _historial_pagos(sb, lote: dict) -> None:
     """Pagos registrados del lote (si ya hubo alguno)."""
     if _pagado_de(lote) <= 0:
@@ -3082,8 +3176,9 @@ def _lotes_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict]) 
             c1, c2 = st.columns(2)
             with c1:
                 st.markdown("**💳 Pagos**")
-                st.info("Los pagos ya no se registran por lote: se capturan en **💳 Pagos y reembolsos** (fecha, mes, número de AP/PY y monto), "
-                        "porque lo que se paga depende de la liquidez y no coincide con los lotes aprobados.")
+                st.caption("Los pagos se capturan en **💳 Pagos y reembolsos**. Aquí eliges cuáles de ellos saldan este lote.")
+                if st.button("💳 Aplicar pagos a este lote", key=f"ap_b_{lote['id']}", type="primary"):
+                    _abrir_ventana_aplicar_pagos(sb, lote, etiqueta)
             with c2:
                 st.markdown("**↩️ Desbloquear lote**")
                 st.caption("Anula el lote y regresa sus solicitudes a «Por revisar». Solo si aún no tiene ningún pago.")

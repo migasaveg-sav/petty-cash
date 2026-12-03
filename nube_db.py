@@ -736,6 +736,25 @@ def anular_pago_cuenta(sb, pago_id: str, motivo: str) -> None:
     _ejecutar(sb.rpc("anular_pago_cuenta", {"p_pago": pago_id, "p_motivo": motivo.strip()}))
 
 
+def listar_pagos_aplicados(sb, cuenta_id: str) -> list[dict]:
+    """Qué parte de cada pago libre ya se aplicó a algún lote (script 028)."""
+    return _paginado(lambda: sb.table("pagos_aplicados").select("*").eq("cuenta_id", cuenta_id).order("creado_en"))
+
+
+def aplicar_pagos_a_lote(sb, lote_id: str, aplicaciones: list[dict]) -> str:
+    """aplicaciones = [{"pago_id": ..., "monto": ...}]. Regresa 'pagado' si el lote quedó saldado o 'parcial'."""
+    filas = [{"pago_id": a["pago_id"], "monto": round(float(a["monto"]), 2)} for a in aplicaciones if float(a.get("monto") or 0) > 0]
+    if not filas:
+        raise ErrorNube("Elige al menos un pago y un monto mayor a cero.")
+    return _ejecutar(sb.rpc("aplicar_pagos_a_lote", {"p_lote": lote_id, "p_aplicaciones": filas}))
+
+
+def quitar_pago_de_lote(sb, pago_id: str, lote_id: str, motivo: str) -> None:
+    if not (motivo or "").strip():
+        raise ErrorNube("Escribe el motivo.")
+    _ejecutar(sb.rpc("quitar_pago_de_lote", {"p_pago": pago_id, "p_lote": lote_id, "p_motivo": motivo.strip()}))
+
+
 def adjuntar_comprobante_pago_cuenta(sb, pago_id: str, adjunto: dict) -> None:
     _ejecutar(sb.rpc("adjuntar_comprobante_pago_cuenta", {"p_pago": pago_id, "p_adjunto": adjunto}))
 
