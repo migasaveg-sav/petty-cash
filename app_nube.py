@@ -942,8 +942,12 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
                         _rerun_ventana()
                     except adj.AdjuntoError as e:
                         st.error(str(e))
-                st.warning(f"Sin comprobante de la propina, esos {money_md(propina)} se marcarán como **«tip sin comprobación»**: "
-                           "se separan del gasto y el colaborador deberá devolverlos a la cuenta de la empresa.")
+                if str(sol.get("fecha") or "") >= "2026-11-01":
+                    st.info(f"Sin ticket de la propina no pasa nada: desde noviembre el estado de cuenta es el comprobante, "
+                            f"así que esos {money_md(propina)} quedan comprobados y no se devuelven.")
+                else:
+                    st.warning(f"Sin comprobante de la propina, esos {money_md(propina)} se marcarán como **«tip sin comprobación»**: "
+                               "se separan del gasto y el colaborador deberá devolverlos a la cuenta de la empresa.")
 
     facturas: list[dict] = st.session_state.setdefault("cmp_facturas", [])
     ver = st.session_state.setdefault("cmp_xml_ver", 0)
