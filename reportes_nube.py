@@ -444,13 +444,23 @@ def overview_estados(movs: pd.DataFrame, comprobacion_de: dict | None = None) ->
 # La hoja tiene dos columnas «No.» (solicitud y banco); internamente la segunda se llama «No. (gasto)».
 COLUMNAS_COMPROBADOS = [
     "No.", "Applicant", "Category", "Description", "Linked Request No.", "Number of Days", "Total Number of People",
-    "Employee Name", "Material", "Payment Date", "Expense Outflow Amt", "Propina", "No. (gasto)", "Invoice date", "CFDI Folio",
+    "Employee Name", "Material", "Payment Date", "Expense Outflow Amt", "Propina", "Límite reembolsable (Travel Meal)", "No. (gasto)", "Invoice date", "CFDI Folio",
     "IVA", "ISR Retenido", "IVA Retenido", "ISH", "Reimbursement Cap (With IVA)", "Diferencia", "Tip sin comprobación", "Devolución sin comprobación", "Status",
     "Lote enviado a revisión", "Resultado de la revisión", "Monto revisado y aprobado para pago", "Fecha de pago", "Lote de pago",
     "Cómo se comprobó", "Detalle de la diferencia (tipo de cambio)", "Descripción del gasto (aplicante)",
 ]
-_DINERO = {"Diferencia", "Tip sin comprobación", "Devolución sin comprobación", "Expense Outflow Amt", "Propina", "IVA", "ISR Retenido", "IVA Retenido", "ISH",
+_DINERO = {"Diferencia", "Tip sin comprobación", "Devolución sin comprobación", "Expense Outflow Amt", "Propina", "Límite reembolsable (Travel Meal)", "IVA", "ISR Retenido", "IVA Retenido", "ISH",
            "Reimbursement Cap (With IVA)", "Monto revisado y aprobado para pago"}
+
+
+TOPE_TRAVEL_MEAL = 500.0   # tope por persona
+PCT_TIP_TRAVEL_MEAL = 10.0  # +10 % si el gasto tiene propina
+
+
+def limite_travel_meal(personas, con_tip: bool) -> float:
+    """Límite reembolsable de un gasto «Travel Meal»: personas × 500, o personas × 500 × 1.10 si tiene propina."""
+    base = max(int(_num(personas)), 0) * TOPE_TRAVEL_MEAL
+    return round(base * (1 + PCT_TIP_TRAVEL_MEAL / 100) if con_tip else base, 2)
 
 
 def _encabezado(c: str) -> str:
@@ -494,6 +504,8 @@ def filas_comprobados(solicitudes: list[dict], gastos: list[dict], envio_gastos:
     filas: list[dict] = []
     resaltar: list[bool] = []
     vistas: set[str] = set()
+    con_limite: set[str] = set()   # solicitudes que ya muestran su límite Travel Meal (una sola vez por solicitud)
+    tip_sol = {sid for sid in sols if any(_num(x.get("propina")) > 0 for x in gs if x["solicitud_id"] == sid)}
     for g in gs:
         s = sols[g["solicitud_id"]]
         e = ultimo.get(g["id"])
@@ -532,9 +544,14 @@ def filas_comprobados(solicitudes: list[dict], gastos: list[dict], envio_gastos:
                     "Employee Name": s.get("employee_name") or "", "Material": g.get("material") or s.get("material") or "",
                     "Status": "Comprobado"})
             if primera_gasto:
+                lim_tm = None
+                if (g.get("categoria") or s.get("category")) == "Travel Meal" and s["id"] not in con_limite:
+                    lim_tm = limite_travel_meal(s.get("number_of_people"), s["id"] in tip_sol)
+                    con_limite.add(s["id"])
                 fila.update({
                     "Payment Date": fecha_pago_mov, "Expense Outflow Amt": round(_num(g.get("monto_estado")), 2),
                     "Propina": _propina_comprobada(g), "No. (gasto)": int(s["numero"]),
+                    "Límite reembolsable (Travel Meal)": lim_tm,
                     "Diferencia": _diferencia_gasto(g),
                     "Tip sin comprobación": _devuelto_por_tipo(g, "tip_sin_comprobacion"),
                     "Devolución sin comprobación": _devuelto_por_tipo(g, "sin_comprobacion_devolucion"),
