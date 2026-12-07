@@ -1923,6 +1923,8 @@ def _detalle_solicitud_enviada(sb, df: pd.DataFrame, r: dict, gastos_por_id: dic
         for g in gs:
             _bloque_devolucion(sb, g, revisor, sol_full, r)
         if revisor and gs:
+            _edicion_revisor_gastos(sb, gs, r, sub)
+        if revisor and gs:
             reemb_tot = sum(float(g["monto_estado"]) - float(g.get("devolucion_total") or 0) for g in gs)
             dev_tot = sum(float(g.get("devolucion_total") or 0) for g in gs)
             cuerpo = (f"Hola,\n\nSolicitud #{r['numero']} de {r0.get('employee_name') or '—'}: {str(sol_full.get('description') or '').strip() or 'sin comentarios'}.\n"
@@ -1956,6 +1958,46 @@ def _detalle_solicitud_enviada(sb, df: pd.DataFrame, r: dict, gastos_por_id: dic
                     else:
                         cols[4].caption("sin UUID")
                     _sat_resultado(f)
+
+
+def _edicion_revisor_gastos(sb, gs: list[dict], r: dict, sub: pd.DataFrame) -> None:
+    """El revisor corrige categoría/material de cada gasto y deja un comentario interno (solo él lo ve)."""
+    notas = db.notas_revisor(sb, [g["id"] for g in gs])
+    bloqueado = str(r.get("estado_sol") or sub.iloc[0].get("solicitud_estado") or "") in ("en_lote", "pagado") or any(g.get("lote_id") for g in gs)
+    with st.expander("✏️ Corregir clasificación y comentarios del revisor", expanded=any(notas.values())):
+        if bloqueado:
+            st.caption("🔒 Esta comprobación ya está en un lote: para corregirla, desbloquea primero el lote en «Lotes y pagos». "
+                       "El comentario interno sí se puede editar.")
+        for i, g in enumerate(gs):
+            if len(gs) > 1:
+                st.markdown(f"**Gasto {i + 1} · {money_md(g['monto_estado'])}**")
+            c1, c2 = st.columns(2)
+            with c1:
+                cat = _selector_catalogo(sb, "Categoría", "categoria", f"rcl_{g['id']}_c", g.get("categoria"))
+            with c2:
+                mat = _selector_catalogo(sb, "Material", "material", f"rcl_{g['id']}_m", g.get("material"))
+            cambio = (cat or None) != (g.get("categoria") or None) or (mat or None) != (g.get("material") or None)
+            if st.button("Guardar clasificación", key=f"rcl_ok_{g['id']}", disabled=bloqueado or not cambio):
+                try:
+                    for tipo, val in (("categoria", cat), ("material", mat)):
+                        if val and val not in _catalogo(sb, tipo):
+                            db.agregar_catalogo(sb, tipo, val)
+                            _invalidar_catalogos()
+                    db.corregir_gasto_clasificacion(sb, g["id"], cat, mat)
+                    _nueva_tabla_rev()
+                    _flash("Clasificación corregida.")
+                    st.rerun()
+                except db.ErrorNube as e:
+                    st.error(str(e))
+            txt = st.text_area("📝 Comentario del revisor (interno: el aplicante no lo ve)", value=notas.get(g["id"], ""), key=f"rcn_{g['id']}", height=80)
+            if st.button("Guardar comentario", key=f"rcn_ok_{g['id']}", disabled=txt.strip() == notas.get(g["id"], "").strip()):
+                try:
+                    db.guardar_nota_revisor(sb, g["id"], txt)
+                    _nueva_tabla_rev()
+                    _flash("Comentario guardado." if txt.strip() else "Comentario eliminado.")
+                    st.rerun()
+                except db.ErrorNube as e:
+                    st.error(str(e))
 
 
 TIPO_DEVOLUCION = {"tip_sin_comprobacion": "Tip sin comprobación", "sin_comprobacion_devolucion": "Sin comprobación, devolución"}

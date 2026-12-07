@@ -542,6 +542,25 @@ def listar_gastos(sb, solicitud_ids: list[str]) -> list[dict]:
     return gastos
 
 
+def corregir_gasto_clasificacion(sb, gasto_id: str, categoria: str | None, material: str | None) -> None:
+    """El revisor corrige categoría/material de un gasto (script 030)."""
+    _ejecutar(sb.rpc("corregir_gasto_clasificacion", {"p_gasto": gasto_id, "p_categoria": categoria, "p_material": material}))
+
+
+def notas_revisor(sb, gasto_ids: list[str]) -> dict[str, str]:
+    """Comentarios internos del revisor por gasto (solo el revisor puede leerlos)."""
+    if not gasto_ids:
+        return {}
+    try:
+        return {n["gasto_id"]: n["texto"] for n in _en_trozos(sb, "gasto_notas_revisor", "gasto_id,texto", "gasto_id", gasto_ids)}
+    except Exception:
+        return {}   # todavía no se corrió el script 030
+
+
+def guardar_nota_revisor(sb, gasto_id: str, texto: str) -> None:
+    _ejecutar(sb.rpc("guardar_nota_revisor", {"p_gasto": gasto_id, "p_texto": texto or ""}))
+
+
 def guardar_gasto(sb, solicitud_id: str, movimiento_ids: list[str], categoria: str | None,
                   material: str | None, propina: float, facturas: list[dict],
                   dif_tc: bool = False, detalle_tc: str | None = None, propina_adjunto: dict | None = None) -> str:
