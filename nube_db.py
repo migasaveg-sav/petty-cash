@@ -802,6 +802,26 @@ def anular_devolucion(sb, dev_id: str, motivo: str) -> None:
     _ejecutar(sb.rpc("anular_devolucion", {"p_dev": dev_id, "p_motivo": motivo.strip()}))
 
 
+def retirar_devoluciones(sb, dev_ids: list[str], motivo: str) -> int:
+    """El revisor retira devoluciones mal clasificadas (solo las que siguen por devolver). Regresa cuántas retiró."""
+    if not (motivo or "").strip():
+        raise ErrorNube("El motivo es obligatorio.")
+    return int(_ejecutar(sb.rpc("retirar_devoluciones", {"p_ids": dev_ids, "p_motivo": motivo.strip()})) or 0)
+
+
+def forzar_lote_pagado(sb, lote_id: str, fecha, referencia: str, motivo: str) -> None:
+    for valor, msg in ((referencia, "Indica la referencia del pago (AP/PY)."), (motivo, "El motivo es obligatorio.")):
+        if not (valor or "").strip():
+            raise ErrorNube(msg)
+    _ejecutar(sb.rpc("forzar_lote_pagado", {"p_lote": lote_id, "p_fecha": str(fecha), "p_referencia": referencia.strip(), "p_motivo": motivo.strip()}))
+
+
+def revertir_pago_forzado(sb, lote_id: str, motivo: str) -> None:
+    if not (motivo or "").strip():
+        raise ErrorNube("El motivo es obligatorio.")
+    _ejecutar(sb.rpc("revertir_pago_forzado", {"p_lote": lote_id, "p_motivo": motivo.strip()}))
+
+
 def registrar_devolucion_recibida(sb, dev_id: str, fecha, referencia: str, adjunto: dict | None = None) -> None:
     if not (referencia or "").strip():
         raise ErrorNube("Escribe la referencia de la devolución.")

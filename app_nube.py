@@ -2907,14 +2907,31 @@ def _devoluciones_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[
         "Estado": "Por devolver" if d["estado"] == "por_devolver" else "Devuelto", "Fecha de devolución": d.get("devuelto_en") or "",
         "Referencia": d.get("devuelto_ref") or "", "Motivo": d.get("nota") or ""} for d in vista])
     ev = st.dataframe(tabla, hide_index=True, use_container_width=True, height=min(36 * (len(tabla) + 1) + 4, 380),
-                      on_select="rerun", selection_mode="single-row",
+                      on_select="rerun", selection_mode="multi-row",
                       key=f"tabla_dev_{st.session_state.get('rev_ver', 0)}_{alcance}_{filtro}_{_firma(d['id'] for d in vista)}",
                       column_config={"Monto": st.column_config.NumberColumn("Monto", format="$%.2f"), "Sol. #": st.column_config.NumberColumn("Sol. #", format="%d", width="small")})
     st.download_button("⬇️ Excel de devoluciones", reportes.excel_tabla(tabla, "Devoluciones"), file_name=f"Devoluciones_{datetime.date.today():%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="xl_dev")
     sel = [i for i in (ev.selection.rows if ev and ev.selection else []) if i < len(vista)]
     if not sel:
-        st.caption("Selecciona una devolución para registrar que el colaborador ya regresó el dinero.")
+        st.caption("Selecciona una devolución para registrar que el colaborador ya regresó el dinero, o varias para retirarlas de esta lista.")
+        return
+    retirables = [vista[i] for i in sel if vista[i]["estado"] == "por_devolver"]
+    if retirables:
+        with st.container(border=True):
+            st.markdown(f"**🗑️ Retirar de devoluciones** · {len(retirables)} seleccionada(s) · {money_md(sum(float(x['monto']) for x in retirables))}")
+            st.caption("Úsalo cuando el gasto o el tip se clasificó mal y el colaborador ya no debe devolverlo. "
+                       "Solo aplica a las «por devolver». No cambia el monto de un lote ya cerrado ni pagado.")
+            mot_r = st.text_input("Motivo (obligatorio)", key=f"dv_ret_m_{_firma(x['id'] for x in retirables)}")
+            if st.button("Retirar de devoluciones", key=f"dv_ret_b_{_firma(x['id'] for x in retirables)}"):
+                try:
+                    n = db.retirar_devoluciones(sb, [x["id"] for x in retirables], mot_r)
+                    _nueva_tabla_rev()
+                    _flash(f"Se retiraron {n} devolución(es).")
+                    st.rerun()
+                except db.ErrorNube as e:
+                    st.error(str(e))
+    if len(sel) != 1:
         return
     d = vista[sel[0]]
     with st.container(border=True):
@@ -3216,6 +3233,17 @@ def _lotes_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict]) 
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"xl_lote_{lote['id']}")
         if lote["estado"] == "pagado":
             st.success(f"Pagado el {lote.get('fecha_pago')} · referencia {lote.get('referencia_pago')}")
+            if lote.get("pago_forzado"):
+                with st.expander("↩️ Revertir pago forzado"):
+                    rm = st.text_input("Motivo (obligatorio)", key=f"rv_m_{lote['id']}")
+                    if st.button("Regresar a «Por pagar»", key=f"rv_b_{lote['id']}"):
+                        try:
+                            db.revertir_pago_forzado(sb, lote["id"], rm)
+                            _nueva_tabla_rev()
+                            _flash("El lote volvió a «Por pagar».")
+                            st.rerun()
+                        except db.ErrorNube as e:
+                            st.error(str(e))
         elif lote["estado"] == "anulado":
             st.info(f"Lote anulado: {lote.get('anulado_motivo') or ''}. Sus solicitudes regresaron a «Por revisar».")
         else:
@@ -3225,6 +3253,21 @@ def _lotes_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict]) 
                 st.caption("Los pagos se capturan en **💳 Pagos y reembolsos**. Aquí eliges cuáles de ellos saldan este lote.")
                 if st.button("💳 Aplicar pagos a este lote", key=f"ap_b_{lote['id']}", type="primary"):
                     _abrir_ventana_aplicar_pagos(sb, lote, etiqueta)
+                with st.expander("⚡ Forzar como pagado"):
+                    st.caption("Para lotes que ya se pagaron por fuera y no hace falta aplicar pagos uno por uno. "
+                               "El lote y sus solicitudes pasan a «Pagado». Queda en la bitácora y se puede revertir.")
+                    f1, f2 = st.columns(2)
+                    ff = f1.date_input("Fecha de pago", value=hoy_cdmx(), key=f"fz_f_{lote['id']}")
+                    fr = f2.text_input("Referencia (AP/PY)", key=f"fz_r_{lote['id']}")
+                    fm = st.text_input("Motivo (obligatorio)", key=f"fz_m_{lote['id']}")
+                    if st.button("Forzar como pagado", key=f"fz_b_{lote['id']}"):
+                        try:
+                            db.forzar_lote_pagado(sb, lote["id"], ff, fr, fm)
+                            _nueva_tabla_rev()
+                            _flash("Lote marcado como pagado.")
+                            st.rerun()
+                        except db.ErrorNube as e:
+                            st.error(str(e))
             with c2:
                 st.markdown("**↩️ Desbloquear lote**")
                 st.caption("Anula el lote y regresa sus solicitudes a «Por revisar». Solo si aún no tiene ningún pago.")
