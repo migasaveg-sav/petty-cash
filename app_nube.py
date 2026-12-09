@@ -1647,7 +1647,6 @@ def _lotes_pago_aplicante(sb, cuenta: dict, periodos: list[dict], periodo: dict 
         elif _pagado_de(lote) > 0:
             st.info(f"Pago parcial: se han pagado {money_md(_pagado_de(lote))} de {money_md(lote['monto'])}. Saldo pendiente: {money_md(_saldo_de(lote))}.")
         _historial_pagos(sb, lote)
-        _quitar_pagos_lote(sb, lote)
         if gastos:
             st.dataframe(pd.DataFrame([{"Sol. #": g["solicitud"].get("numero"), "Descripción": g["solicitud"].get("description") or "",
                                         "Empleado": g["solicitud"].get("employee_name") or "", "Categoría": g.get("categoria") or "",
@@ -2915,18 +2914,31 @@ def _quitar_pagos_lote(sb, lote: dict) -> None:
                  hide_index=True, use_container_width=True, column_config={"Aplicado": st.column_config.NumberColumn("Aplicado", format="$%.2f")})
     manuales = [a for a in aplicados if a.get("origen") != "historial"]
     if manuales:
-        with st.expander("Quitar un pago de este lote"):
+        with st.expander("🔁 Reversar o ajustar un pago de este lote"):
+            st.caption("Si te equivocaste de pago o de cifra: quita el pago del lote (queda disponible para otro) o cambia cuánto se aplicó. "
+                       "Si el lote estaba pagado y ya no se cubre, vuelve a «Por pagar».")
             op = {f"{(pagos.get(a['pago_id']) or {}).get('referencia', '')} · {money(float(a['monto']))}": a for a in manuales}
             e = st.selectbox("Pago", list(op), key=f"qp_s_{lote['id']}")
+            accion = st.radio("Qué hacer", ["Quitar del lote", "Cambiar el monto aplicado"], horizontal=True, key=f"qp_a_{lote['id']}")
+            nuevo_monto = None
+            if accion.startswith("Cambiar"):
+                nuevo_monto = st.number_input("Monto nuevo a aplicar", min_value=0.01, value=float(op[e]["monto"]), step=100.0, format="%.2f",
+                                              key=f"qp_n_{lote['id']}_{op[e]['pago_id']}")
             mot = st.text_input("Motivo (obligatorio)", key=f"qp_m_{lote['id']}")
-            if st.button("Quitar del lote", key=f"qp_b_{lote['id']}"):
+            if st.button("Aplicar cambio", key=f"qp_b_{lote['id']}"):
                 try:
-                    db.quitar_pago_de_lote(sb, op[e]["pago_id"], lote["id"], mot)
+                    if nuevo_monto is None:
+                        db.quitar_pago_de_lote(sb, op[e]["pago_id"], lote["id"], mot)
+                        _flash("Pago quitado del lote.")
+                    else:
+                        db.ajustar_pago_aplicado(sb, op[e]["pago_id"], lote["id"], nuevo_monto, mot)
+                        _flash("Monto del pago ajustado.")
                     _nueva_tabla_rev()
-                    _flash("Pago quitado del lote.")
                     st.rerun()
                 except db.ErrorNube as ex:
                     st.error(str(ex))
+    if len(manuales) < len(aplicados):
+        st.caption("Los pagos marcados «Historial» vienen del registro anterior por lote y no se modifican desde aquí.")
 
 
 def _historial_pagos(sb, lote: dict) -> None:
@@ -3363,6 +3375,7 @@ def _lotes_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict]) 
             q[1].metric("Pagado", money_md(_pagado_de(lote)))
             q[2].metric("Saldo pendiente", money_md(_saldo_de(lote)))
         _historial_pagos(sb, lote)
+        _quitar_pagos_lote(sb, lote)
         if gastos:
             det = pd.DataFrame([{"Sol. #": g["solicitud"].get("numero"), "Descripción": g["solicitud"].get("description") or "",
                                  "Empleado": g["solicitud"].get("employee_name") or "", "Categoría": g.get("categoria") or "",

@@ -776,6 +776,15 @@ def aplicar_pagos_a_varios_lotes(sb, asignaciones: list[dict]) -> dict:
     return _ejecutar(sb.rpc("aplicar_pagos_a_varios_lotes", {"p_asignaciones": filas})) or {}
 
 
+def ajustar_pago_aplicado(sb, pago_id: str, lote_id: str, monto: float, motivo: str) -> str:
+    """Cambia el monto de un pago ya aplicado a un lote (script 033). Regresa 'pagado' o 'parcial'."""
+    if not (motivo or "").strip():
+        raise ErrorNube("El motivo es obligatorio.")
+    if not monto or float(monto) <= 0:
+        raise ErrorNube("El monto nuevo debe ser mayor a cero (para quitar el pago usa «Quitar del lote»).")
+    return _ejecutar(sb.rpc("ajustar_pago_aplicado", {"p_pago": pago_id, "p_lote": lote_id, "p_monto": round(float(monto), 2), "p_motivo": motivo.strip()}))
+
+
 def quitar_pago_de_lote(sb, pago_id: str, lote_id: str, motivo: str) -> None:
     if not (motivo or "").strip():
         raise ErrorNube("Escribe el motivo.")
