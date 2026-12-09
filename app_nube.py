@@ -2737,6 +2737,105 @@ def _excel_lote(lote: dict, cuenta_nombre: str, etiqueta_mes: str, gastos: list[
     return buf.getvalue()
 
 
+def _panel_varios_lotes(sb, sel: list[dict], nombre_cta: dict, mes: dict) -> None:
+    """Varios lotes seleccionados: se les aplican uno o más pagos en una sola operación."""
+    with st.container(border=True):
+        st.markdown(f"**{len(sel)} lotes seleccionados** · saldo {money_md(sum(_saldo_de(l) for l in sel))}")
+        cuentas_sel = {l["cuenta_id"] for l in sel}
+        validos = [l for l in sel if l["estado"] == "por_pagar"]
+        if len(cuentas_sel) > 1:
+            st.warning("Los lotes seleccionados son de cuentas distintas: un pago solo puede aplicarse a lotes de su misma cuenta. Selecciona lotes de una sola cuenta.")
+        elif len(validos) != len(sel):
+            st.warning("Solo se pueden aplicar pagos a lotes «Por pagar». Quita de la selección los que ya están pagados o anulados.")
+        else:
+            st.caption("Aplica uno o varios pagos ya registrados a estos lotes: tú decides cuánto de cada pago va a cada lote.")
+            if st.button("💳 Aplicar pagos a estos lotes", type="primary", key=f"apv_b_{_firma(l['id'] for l in sel)}"):
+                _abrir_ventana_aplicar_varios(sb, validos, nombre_cta, mes)
+
+
+def _abrir_ventana_aplicar_varios(sb, lotes_sel: list[dict], nombre_cta: dict, mes: dict) -> None:
+    def _contenido() -> None:
+        _pantalla_aplicar_varios(sb, lotes_sel, nombre_cta, mes)
+    st.dialog("💳 Aplicar pagos a varios lotes", width="large")(_contenido)()
+
+
+def _pantalla_aplicar_varios(sb, lotes_sel: list[dict], nombre_cta: dict, mes: dict) -> None:
+    cuenta_id = lotes_sel[0]["cuenta_id"]
+    firma = _firma(l["id"] for l in lotes_sel)
+    etq = {l["id"]: f"{mes.get(l['periodo_id'], '')}-{l['numero']}" for l in lotes_sel}
+    st.markdown(f"**{nombre_cta.get(cuenta_id, '')}** · {len(lotes_sel)} lotes · saldo {money_md(sum(_saldo_de(l) for l in lotes_sel))}")
+    try:
+        pagos = db.listar_pagos_cuenta(sb, cuenta_id)
+        aplicados = db.listar_pagos_aplicados(sb, cuenta_id)
+    except Exception:
+        st.error("Falta correr los scripts 028 y 032 en Supabase.")
+        return
+    usado: dict[str, float] = {}
+    for a in aplicados:
+        usado[a["pago_id"]] = usado.get(a["pago_id"], 0.0) + float(a["monto"])
+    disp = [{**p, "_disp": round(float(p["monto"]) - usado.get(p["id"], 0.0), 2)} for p in pagos]
+    disp = [p for p in disp if p["_disp"] > 0.004]
+    if not disp:
+        st.info("No hay pagos con saldo disponible en esta cuenta. Regístralos primero en **💳 Pagos y reembolsos**.")
+        return
+    tabla = pd.DataFrame([{"Fecha": p["fecha_pago"], "AP/PY": p["referencia"], "Mes": p.get("mes") or "", "Monto del pago": float(p["monto"]),
+                           "Disponible": p["_disp"]} for p in disp])
+    ev = st.dataframe(tabla, hide_index=True, use_container_width=True, on_select="rerun", selection_mode="multi-row", key=f"apv_tabla_{firma}",
+                      height=min(36 * (len(tabla) + 1) + 4, 260),
+                      column_config={c: st.column_config.NumberColumn(c, format="$%.2f") for c in ("Monto del pago", "Disponible")})
+    sel = [i for i in (ev.selection.rows if ev and ev.selection else []) if i < len(disp)]
+    if not sel:
+        st.caption("Selecciona el o los pagos que se usarán.")
+        return
+    # Reparto sugerido: cada pago cubre los lotes en orden hasta agotarse
+    saldo_rest = {l["id"]: _saldo_de(l) for l in lotes_sel}
+    asign: list[dict] = []
+    st.markdown("**Reparto** (puedes cambiar cada monto)")
+    for i in sel:
+        p = disp[i]
+        resto_pago = p["_disp"]
+        st.markdown(f"*{p['referencia']} · disponible {money_md(p['_disp'])}*")
+        cols = st.columns(len(lotes_sel))
+        for c, l in zip(cols, lotes_sel):
+            sug = round(max(min(resto_pago, saldo_rest[l["id"]]), 0.0), 2)
+            resto_pago = round(resto_pago - sug, 2)
+            saldo_rest[l["id"]] = round(saldo_rest[l["id"]] - sug, 2)
+            m = c.number_input(f"Lote {etq[l['id']]}", min_value=0.0, max_value=float(min(p["_disp"], _saldo_de(l))), value=float(sug), step=100.0,
+                               format="%.2f", key=f"apv_m_{firma}_{p['id']}_{l['id']}")
+            asign.append({"lote_id": l["id"], "pago_id": p["id"], "monto": m, "_disp": p["_disp"]})
+    error = False
+    st.markdown("**Resultado**")
+    for l in lotes_sel:
+        aplicado = round(sum(a["monto"] for a in asign if a["lote_id"] == l["id"]), 2)
+        falta = round(_saldo_de(l) - aplicado, 2)
+        if falta < -0.005:
+            error = True
+            st.error(f"Lote {etq[l['id']]}: aplicarías {money(aplicado)} y su saldo es {money(_saldo_de(l))}.")
+        elif falta <= 0.005:
+            st.success(f"Lote {etq[l['id']]}: {money(aplicado)} → quedará **pagado**.")
+        else:
+            st.warning(f"Lote {etq[l['id']]}: {money(aplicado)} → pago parcial (faltan {money(falta)}).")
+    for i in sel:
+        p = disp[i]
+        usa = round(sum(a["monto"] for a in asign if a["pago_id"] == p["id"]), 2)
+        if usa > p["_disp"] + 0.005:
+            error = True
+            st.error(f"El pago {p['referencia']} solo tiene {money(p['_disp'])} disponibles y estás usando {money(usa)}.")
+        else:
+            st.caption(f"Pago {p['referencia']}: usas {money(usa)}; quedan {money(p['_disp'] - usa)} disponibles.")
+    total = round(sum(a["monto"] for a in asign), 2)
+    if st.button("Aplicar pagos", key=f"apv_ok_{firma}", type="primary", disabled=error or total <= 0):
+        try:
+            res = db.aplicar_pagos_a_varios_lotes(sb, [{k: v for k, v in a.items() if k != "_disp"} for a in asign])
+        except db.ErrorNube as e:
+            st.error(str(e))
+            return
+        _nueva_tabla_rev()
+        pagados = sum(1 for r in res.values() if r == "pagado")
+        _flash(f"Pagos aplicados: {pagados} lote(s) quedaron pagados" + (f" y {len(res) - pagados} con pago parcial." if len(res) > pagados else "."))
+        st.rerun()
+
+
 def _abrir_ventana_aplicar_pagos(sb, lote: dict, etiqueta: str) -> None:
     def _contenido() -> None:
         _pantalla_aplicar_pagos(sb, lote, etiqueta)
@@ -3244,11 +3343,14 @@ def _lotes_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict]) 
         "Gastos": l["num_gastos"], "Monto": float(l["monto"]), "Pagado": _pagado_de(l), "Saldo": _saldo_de(l), "Estado": _estado_lote(l),
         "Fecha de pago": l.get("fecha_pago") or "", "Referencia": l.get("referencia_pago") or ""} for l in lotes])
     ev = st.dataframe(tabla, hide_index=True, use_container_width=True, height=min(36 * (len(tabla) + 1) + 4, 360),
-                      on_select="rerun", selection_mode="single-row", key=f"tabla_lotes_{st.session_state.get('rev_ver', 0)}_{alcance}_{_firma(l['id'] for l in lotes)}",
+                      on_select="rerun", selection_mode="multi-row", key=f"tabla_lotes_{st.session_state.get('rev_ver', 0)}_{alcance}_{_firma(l['id'] for l in lotes)}",
                       column_config={c: st.column_config.NumberColumn(c, format="$%.2f") for c in ("Monto", "Pagado", "Saldo")})
     sel = [i for i in (ev.selection.rows if ev and ev.selection else []) if i < len(lotes)]
     if not sel:
-        st.caption("Haz clic en un lote para ver sus gastos, registrar un pago (total o parcial) o desbloquearlo.")
+        st.caption("Haz clic en un lote para ver sus gastos, aplicarle pagos o desbloquearlo. Selecciona varios lotes (de la misma cuenta) para saldarlos con uno o más pagos.")
+        return
+    if len(sel) > 1:
+        _panel_varios_lotes(sb, [lotes[i] for i in sel], nombre_cta, mes)
         return
     lote = lotes[sel[0]]
     gastos = db.gastos_de_lote(sb, lote["id"])

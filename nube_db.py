@@ -768,6 +768,14 @@ def aplicar_pagos_a_lote(sb, lote_id: str, aplicaciones: list[dict]) -> str:
     return _ejecutar(sb.rpc("aplicar_pagos_a_lote", {"p_lote": lote_id, "p_aplicaciones": filas}))
 
 
+def aplicar_pagos_a_varios_lotes(sb, asignaciones: list[dict]) -> dict:
+    """asignaciones = [{"lote_id", "pago_id", "monto"}]. Atómico (script 032). Regresa {lote_id: 'pagado' | 'parcial'}."""
+    filas = [{"lote_id": a["lote_id"], "pago_id": a["pago_id"], "monto": round(float(a["monto"]), 2)} for a in asignaciones if float(a.get("monto") or 0) > 0]
+    if not filas:
+        raise ErrorNube("Elige al menos un pago y un monto mayor a cero.")
+    return _ejecutar(sb.rpc("aplicar_pagos_a_varios_lotes", {"p_asignaciones": filas})) or {}
+
+
 def quitar_pago_de_lote(sb, pago_id: str, lote_id: str, motivo: str) -> None:
     if not (motivo or "").strip():
         raise ErrorNube("Escribe el motivo.")
