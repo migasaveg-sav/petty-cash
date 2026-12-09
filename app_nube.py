@@ -215,7 +215,8 @@ def _campos_solicitud(sb, pref: str, v: dict | None = None) -> dict:
         material = _selector_catalogo(sb, "Material", "material", f"{pref}_mat", v.get("material"))
         request_number = st.text_input("Request number", value=v.get("request_number") or "", key=f"{pref}_req")
     description = st.text_input("Description (comentarios: qué se gastó y por qué)", value=v.get("description") or "", key=f"{pref}_desc",
-                                help="Obligatorio cuando la comprobación es manual (factura sin XML).")
+                                placeholder="Mínimo 10 caracteres: qué se gastó y por qué",
+                                help="Obligatorio en toda comprobación (mínimo 10 caracteres). No copies la descripción del banco: explica qué se gastó y por qué.")
     d1, d2 = st.columns(2)
     dias = d1.number_input("Number of days (obligatorio, mínimo 1)", min_value=1, step=1, value=int(v.get("number_of_days") or 0) or None, key=f"{pref}_dias")
     personas = d2.number_input("Total number of people (obligatorio, mínimo 1)", min_value=1, step=1, value=int(v.get("number_of_people") or 0) or None, key=f"{pref}_pers")
@@ -223,7 +224,7 @@ def _campos_solicitud(sb, pref: str, v: dict | None = None) -> dict:
             "request_number": request_number, "description": description, "number_of_days": dias, "number_of_people": personas}
 
 
-MIN_COMENTARIO_MANUAL = 10   # caracteres mínimos de los comentarios en una comprobación manual
+MIN_COMENTARIO_MANUAL = 10   # caracteres mínimos de los comentarios (qué se gastó y por qué) en toda comprobación
 
 
 def _rfc_receptor() -> str:
@@ -827,7 +828,7 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
         _limpiar_comprobacion()
         st.rerun()
     st.markdown(f"### 🔗 Comprobar solicitud #{sol['numero']}" if sol.get("id") else "### 🔗 Comprobar movimiento(s) del estado de cuenta")
-    st.caption(f"{sol['fecha']} · {money_md(sol['monto_tentativo'])} (tentativo) · {sol.get('category') or '—'} · {sol.get('description') or ''}")
+    st.caption(f"{sol['fecha']} · {money_md(sol['monto_tentativo'])} (tentativo) · {sol.get('category') or '—'} · {sol.get('description') or sol.get('_desc_banco') or ''}")
 
     # ---------- Paso 1: elegir el/los movimiento(s) del estado de cuenta ----------
     area = bool(st.session_state.get("cmp_area"))   # el revisor comprueba un gasto del área (puede incluir «no necesarios»)
@@ -969,6 +970,10 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
             if error_rfc:
                 st.error(f"❌ **{xf.name}**: {error_rfc}")
                 continue
+            error_pago = cfdi_extra.validar_forma_pago(extra)
+            if error_pago:
+                st.error(f"❌ **{xf.name}**: {error_pago}")
+                continue
             cfdi_extra.completar_datos(datos, extra)
             if datos["UUID"] != "SIN-UUID" and datos["UUID"] in usados:
                 continue
@@ -1078,9 +1083,8 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
             return
 
     # Comprobación manual (alguna factura sin XML): los comentarios (qué se gastó y por qué) son obligatorios.
-    hay_manual = any(str(f["datos"].get("Fuente") or "").lower() == "manual" or f["datos"].get("UUID") == "SIN-UUID" for f in facturas)
     comentario_nuevo = None
-    if hay_manual:
+    if True:   # los comentarios son obligatorios en TODA comprobación (antes solo en las manuales)
         if datos_sol_ui is not None:
             texto_com = str(datos_sol_ui.get("description") or "")
             ubicacion = "el campo «Description» de «Datos de la solicitud» (arriba)"
@@ -1089,10 +1093,10 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
             ubicacion = "el campo de comentarios de abajo"
             if len(texto_com.strip()) < MIN_COMENTARIO_MANUAL:
                 comentario_nuevo = st.text_area("Comentarios (obligatorio): ¿qué se gastó y por qué?", value=texto_com, key="cmp_com_manual", height=90,
-                                                placeholder="Ej.: Comida con cliente X por cierre de contrato; no se pudo obtener el XML.")
+                                                placeholder="Ej.: Comida con cliente X por cierre de contrato.")
                 texto_com = comentario_nuevo
         if len(texto_com.strip()) < MIN_COMENTARIO_MANUAL:
-            st.error(f"⚠️ **Los comentarios son obligatorios en comprobaciones manuales.** Escribe en {ubicacion} qué se gastó y por qué "
+            st.error(f"⚠️ **Los comentarios son obligatorios.** Escribe en {ubicacion} qué se gastó y por qué "
                      f"(mínimo {MIN_COMENTARIO_MANUAL} caracteres). Sin esto no se puede guardar el gasto.")
             return
 
@@ -1491,13 +1495,14 @@ def _comprobar_desde_estado(sb, cuenta: dict, periodo: dict, sel: pd.DataFrame, 
     """Abre directamente la comprobación de los movimientos elegidos. La solicitud se crea
     (con estos datos) hasta que se guarda el gasto, para no dejar borradores vacíos."""
     fecha = pd.to_datetime(sel["fecha"]).min().date()
-    desc = " / ".join(dict.fromkeys(sel["descripcion"].astype(str)))[:200]
+    desc_banco = " / ".join(dict.fromkeys(sel["descripcion"].astype(str)))[:200]
     monto = round(float(sel["monto"].abs().sum()), 2)
     _limpiar_comprobacion()
+    # La descripción queda EN BLANCO: el comprobador debe explicar qué se gastó y por qué (mínimo 10 caracteres).
     st.session_state.comprobando = {
-        "id": None, "numero": None, "fecha": str(fecha), "monto_tentativo": monto, "description": desc,
+        "id": None, "numero": None, "fecha": str(fecha), "monto_tentativo": monto, "description": "", "_desc_banco": desc_banco,
         "category": None, "material": None, "_periodo_id": sel["periodo_id"].iloc[0],
-        "_datos": {"fecha": fecha, "monto": monto, "description": desc}}
+        "_datos": {"fecha": fecha, "monto": monto, "description": ""}}
     st.session_state.cmp_movs = sel["id"].tolist()
     if area:
         st.session_state["cmp_area"] = True
@@ -2665,6 +2670,9 @@ def _estado_cuenta_revisor(sb, cuenta: dict, periodo: dict) -> None:
         if isinstance(nota, str) and nota.strip():
             st.info(f"💬 Nota que dejaste: {nota}")
 
+    if (elegidos["estado"] == "en_espera").all() and elegidos["motivo_espera"].map(_es_motivo_devolucion).all() and bloqueados.empty:
+        _form_marcar_devuelto(sb, list(elegidos["id"]), float(elegidos["monto"].abs().sum()), f"ecr_dv_{_firma(elegidos['id'])}")
+
     with st.container(border=True):
         st.markdown("**🏢 Comprobar como gasto del área**")
         st.caption("Para las comprobaciones propias del área. Funciona con movimientos sin comprobar, pendientes o marcados como «no necesarios» "
@@ -2836,10 +2844,37 @@ def _historial_pagos(sb, lote: dict) -> None:
                      hide_index=True, use_container_width=True, column_config={"Monto": st.column_config.NumberColumn("Monto", format="$%.2f")})
 
 
+def _es_motivo_devolucion(motivo) -> bool:
+    return "devoluc" in str(motivo or "").lower().replace("ó", "o")
+
+
+def _form_marcar_devuelto(sb, ids: list[str], total: float, key: str) -> None:
+    """Pendiente por devolución (p. ej. «Devolución en trámite») → «devuelto»: pasa a «No necesario» con fecha y referencia en la nota."""
+    with st.container(border=True):
+        st.markdown(f"**✅ Marcar como devuelto** · {len(ids)} movimiento(s) · {money_md(total)}")
+        st.caption("Cuando ya regresó el dinero. El movimiento sale de «Pendientes» y queda en «No necesarios» con la fecha y la referencia de la devolución.")
+        f1, f2 = st.columns(2)
+        fecha = f1.date_input("Fecha en que se devolvió", value=hoy_cdmx(), key=f"{key}_f")
+        ref = f2.text_input("Referencia (depósito / transferencia)", key=f"{key}_r")
+        if st.button("Marcar como devuelto", type="primary", key=f"{key}_b"):
+            if not ref.strip():
+                st.error("Escribe la referencia de la devolución.")
+                return
+            try:
+                db.reclasificar_movimientos(sb, ids, "no_necesario", f"Devuelto el {fecha:%Y-%m-%d}, ref. {ref.strip()}")
+                _nueva_tabla_rev()
+                _flash(f"{len(ids)} movimiento(s) marcado(s) como devuelto(s).")
+                st.rerun()
+            except db.ErrorNube as e:
+                st.error(str(e))
+
+
 def _movs_devolucion_colaborador(sb, cuentas_vistas: list[dict], nombre_cta: dict, periodos: list[dict]) -> None:
     """Movimientos del estado de cuenta clasificados «Pendiente» con el motivo «Devolución del colaborador»."""
     mes = {p["id"]: db.etiqueta_periodo(p) for p in periodos}
     filas = []
+    ids_mov: list[str] = []
+    montos_mov: list[float] = []
     for c in cuentas_vistas:
         m = db.listar_movimientos(sb, c["id"], estado="en_espera")
         if m is None or m.empty:
@@ -2852,6 +2887,8 @@ def _movs_devolucion_colaborador(sb, cuentas_vistas: list[dict], nombre_cta: dic
             filas.append({"Cuenta": nombre_cta.get(c["id"], c["nombre"]), "Mes": mes.get(r.periodo_id, ""), "Fecha": r.fecha, "Descripción": r.descripcion,
                           "Monto": abs(float(r.monto)), "Motivo": r.motivo_espera, "Días pendiente": (hoy - desde.date()).days if pd.notna(desde) else None,
                           "Nota": getattr(r, "nota_revisor", None) or ""})
+            ids_mov.append(r.id)
+            montos_mov.append(abs(float(r.monto)))
     st.markdown("#### 🏦 Movimientos pendientes por devolución del colaborador")
     if not filas:
         st.caption("Ningún movimiento de esta vista está en «Pendiente» con un motivo de devolución. "
@@ -2859,8 +2896,14 @@ def _movs_devolucion_colaborador(sb, cuentas_vistas: list[dict], nombre_cta: dic
         return
     total = sum(f["Monto"] for f in filas)
     st.markdown(estilos.tarjeta("Por devolver (movimientos del banco)", str(len(filas)), estilos.money_html(total), "rojo"), unsafe_allow_html=True)
-    st.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True, height=min(36 * (len(filas) + 1) + 4, 300),
-                 column_config={"Monto": st.column_config.NumberColumn("Monto", format="$%.2f"), "Días pendiente": st.column_config.NumberColumn("Días pendiente", format="%d")})
+    evm = st.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True, height=min(36 * (len(filas) + 1) + 4, 300),
+                       on_select="rerun", selection_mode="multi-row", key=f"tabla_movdev_{st.session_state.get('rev_ver', 0)}_{_firma(ids_mov)}",
+                       column_config={"Monto": st.column_config.NumberColumn("Monto", format="$%.2f"), "Días pendiente": st.column_config.NumberColumn("Días pendiente", format="%d")})
+    selm = [i for i in (evm.selection.rows if evm and evm.selection else []) if i < len(ids_mov)]
+    if selm:
+        _form_marcar_devuelto(sb, [ids_mov[i] for i in selm], sum(montos_mov[i] for i in selm), f"mdv_{_firma(ids_mov[i] for i in selm)}")
+    else:
+        st.caption("Selecciona uno o varios movimientos para marcarlos como devueltos.")
     st.divider()
     st.markdown("#### 💸 Devoluciones de gastos (tip sin comprobación y sin comprobación, devolución)")
 
