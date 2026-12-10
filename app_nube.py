@@ -266,6 +266,7 @@ def _sat_resultado(f: dict) -> None:
         f"🛰️ {texto} · consultado {res['consultado']} · {f.get('nombre_emisor') or ''} {money_md(f.get('monto_total'))}")
 
 
+APP_VERSION = "3W"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
 TOPE_PERSONA = 500.0     # política interna: tope de comida por persona
 PCT_PROPINA = 10.0       # % de propina permitido sobre el tope
 
@@ -952,35 +953,41 @@ def _pantalla_comprobar(sb, cuenta: dict, sol: dict, tol: float) -> None:
 
     facturas: list[dict] = st.session_state.setdefault("cmp_facturas", [])
     ver = st.session_state.setdefault("cmp_xml_ver", 0)
+    # Los avisos de la carga anterior se muestran después del rerun (si no, desaparecían junto con el archivo elegido).
+    for tipo_m, texto_m in st.session_state.get("cmp_xml_msgs", []):
+        (st.error if tipo_m == "error" else st.warning)(texto_m)
     xmls = st.file_uploader("Subir XML de CFDI (uno o varios)", type=["xml"], accept_multiple_files=True, key=f"cmp_xml_{ver}")
     if xmls:
         usados = {f["datos"]["UUID"] for f in facturas if f["datos"]["UUID"] != "SIN-UUID"}
+        msgs: list[tuple[str, str]] = []
         for xf in xmls:
             try:
                 datos = parse_cfdi(xf.getvalue(), xf.name)
             except CFDIParseError as e:
-                st.error(f"No se pudo leer el XML '{xf.name}': {e}")
+                msgs.append(("error", f"No se pudo leer el XML '{xf.name}': {e}"))
                 continue
             try:
                 extra = cfdi_extra.leer_extra(xf.getvalue())
             except ValueError as e:
-                st.error(f"No se pudo leer el XML '{xf.name}': {e}")
+                msgs.append(("error", f"No se pudo leer el XML '{xf.name}': {e}"))
                 continue
             error_rfc = cfdi_extra.validar_receptor(extra, _rfc_receptor())
             if error_rfc:
-                st.error(f"❌ **{xf.name}**: {error_rfc}")
+                msgs.append(("error", f"❌ **{xf.name}**: {error_rfc}"))
                 continue
             error_pago = cfdi_extra.validar_forma_pago(extra)
             if error_pago:
-                st.error(f"❌ **{xf.name}**: {error_pago}")
+                msgs.append(("error", f"❌ **{xf.name}**: {error_pago}"))
                 continue
             cfdi_extra.completar_datos(datos, extra)
             if datos["UUID"] != "SIN-UUID" and datos["UUID"] in usados:
+                msgs.append(("warning", f"'{xf.name}' ya estaba en la lista (mismo UUID)."))
                 continue
             facturas.append({"k": len(facturas) + 1000 * (ver + 1), "datos": datos, "adjunto": None, "adj_ver": 0})
             usados.add(datos["UUID"])
             if datos.get("Incompleta"):
-                st.warning(f"'{xf.name}' está incompleta: {'; '.join(datos.get('Advertencias', []))}")
+                msgs.append(("warning", f"'{xf.name}' está incompleta: {'; '.join(datos.get('Advertencias', []))}"))
+        st.session_state["cmp_xml_msgs"] = msgs
         st.session_state.cmp_xml_ver = ver + 1
         _rerun_ventana()
 
@@ -3659,7 +3666,7 @@ def main() -> None:
     if perfil:
         rol_txt = ("Revisor" if perfil["rol"] == "revisor" else
                    ("Consulta y comprobación · " if perfil["rol"] == "consulta" else "Aplicante · ") + (cuenta["nombre"] if cuenta else ""))
-        cab[1].markdown(f'<div class="usuario-chip"><b>{perfil["nombre"]}</b><br><small>{rol_txt}</small></div>', unsafe_allow_html=True)
+        cab[1].markdown(f'<div class="usuario-chip"><b>{perfil["nombre"]}</b><br><small>{rol_txt} · v{APP_VERSION}</small></div>', unsafe_allow_html=True)
     if cab[2].button("Salir", key="salir"):
         _salir(sb)
 
