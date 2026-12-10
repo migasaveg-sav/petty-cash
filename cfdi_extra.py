@@ -96,17 +96,17 @@ def validar_receptor(extra: dict, esperado: str = RFC_RECEPTOR_ESPERADO) -> str 
     return f"{MSG_RFC_INCORRECTO}. (El XML trae «{rfc or 'sin RFC'}»; debe ser {esperado}.)"
 
 
-FORMA_PAGO_ACEPTADA = "28"   # Tarjeta de débito: la única forma de pago aceptada en la app
+FORMAS_PAGO_ACEPTADAS = ("28", "04")   # Tarjeta de débito y tarjeta de crédito: las únicas formas de pago aceptadas en la app
 MSG_FORMA_PAGO_INCORRECTA = "La forma de pago es incorrecta, por favor revise y solicite refacturación"
 
 
 def validar_forma_pago(extra: dict) -> str | None:
-    """None si la factura se pagó con tarjeta de débito (28); si no, el mensaje de error para el usuario."""
+    """None si la factura se pagó con tarjeta de débito (28) o de crédito (04); si no, el mensaje de error para el usuario."""
     forma = str(extra.get("forma_pago") or "").strip()
-    if forma == FORMA_PAGO_ACEPTADA:
+    if forma in FORMAS_PAGO_ACEPTADAS:
         return None
     detectada = etiqueta_forma_pago(forma) or "sin forma de pago"
-    return f"{MSG_FORMA_PAGO_INCORRECTA}. (El XML trae «{detectada}»; debe ser 28 · Tarjeta de débito.)"
+    return f"{MSG_FORMA_PAGO_INCORRECTA}. (El XML trae «{detectada}»; debe ser 28 · Tarjeta de débito o 04 · Tarjeta de crédito.)"
 
 
 def etiqueta_forma_pago(codigo) -> str:
