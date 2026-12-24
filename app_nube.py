@@ -266,7 +266,7 @@ def _sat_resultado(f: dict) -> None:
         f"🛰️ {texto} · consultado {res['consultado']} · {f.get('nombre_emisor') or ''} {money_md(f.get('monto_total'))}")
 
 
-APP_VERSION = "3W"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
+APP_VERSION = "3X"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
 TOPE_PERSONA = 500.0     # política interna: tope de comida por persona
 PCT_PROPINA = 10.0       # % de propina permitido sobre el tope
 
@@ -411,7 +411,6 @@ def _tab_bitacora(sb, cuenta: dict, periodo: dict, cerrado: bool, cierre: dict |
     periodos = st.session_state.get("_periodos") or [periodo]
     cierre = cierre if cierre is not None else {}
     _seccion_registros_bitacora(sb, cuenta, periodos, periodo, cierre)
-    _seccion_estado_cuenta_bitacora(sb, cuenta, periodos, periodo, cierre)
 
 
 def _chips(registros: list[dict], estados: tuple[str, ...]) -> str:
@@ -570,52 +569,6 @@ def _acciones_varios_cargos(sb, cuenta: dict, periodo: dict, ids: list[str], mov
             st.caption("«Comprobar juntos» requiere que todos los cargos seleccionados estén sin comprobar o pendientes.")
         elif not mismo_mes:
             st.caption("«Comprobar juntos» requiere que los cargos sean del mismo mes.")
-
-
-def _seccion_estado_cuenta_bitacora(sb, cuenta: dict, periodos: list[dict], periodo: dict, cierre: dict) -> None:
-    """Cargos del banco que todavía no están comprobados (sin comprobar, pendiente, no necesario)."""
-    por_periodo = {p["id"]: p for p in periodos}
-    etiquetas = {p["id"]: db.etiqueta_periodo(p) for p in periodos}
-    with st.expander("🏦 Estado de cuenta del banco", expanded=True):
-        st.caption("Cargos del banco que aún no están comprobados. Los ya comprobados aparecen arriba, dentro de su registro de la bitácora.")
-        m1, m2, m3 = st.columns([1.2, 1.3, 3])
-        opciones = [*[etiquetas[p["id"]] for p in periodos], "Todos los meses"]
-        mes = m1.selectbox("Mes", opciones, index=_idx(f"bit_mes_ec_{periodo['id']}", opciones.index(etiquetas[periodo["id"]]) if periodo["id"] in etiquetas else 0),
-                           key=f"bit_mes_ec_{periodo['id']}")
-        filtro = m2.selectbox("Mostrar", ["Todos", *[reportes.ETIQUETA_REGISTRO[e] for e in ("sin_comprobar", "pendiente", "no_necesario")]], key="bit_filtro_ec")
-        texto = m3.text_input("🔎 Buscar por descripción o monto", key="bit_busca_ec")
-        id_mes = None if mes == "Todos los meses" else next(p["id"] for p in periodos if etiquetas[p["id"]] == mes)
-        movs = db.listar_movimientos(sb, cuenta["id"], periodo_id=id_mes)
-        registros = reportes.registros_bitacora([], [], movs)
-        if not registros:
-            st.caption("No hay cargos sin comprobar en esta selección. Carga el estado de cuenta en la sección «Estado de cuenta».")
-            return
-        mes_de = {r.id: etiquetas.get(r.periodo_id, "") for r in movs.itertuples()}
-        st.markdown(f"**{len(registros)} cargo(s)** · {mes}")
-        st.markdown(_chips(registros, ("sin_comprobar", "pendiente", "no_necesario")), unsafe_allow_html=True)
-        vista = registros
-        if filtro != "Todos":
-            clave = {v: k for k, v in reportes.ETIQUETA_REGISTRO.items()}[filtro]
-            vista = [r for r in vista if r["estado"] == clave]
-        if texto.strip():
-            t = texto.strip().lower()
-            vista = [r for r in vista if t in f"{r['descripcion']} {r['monto']:.2f} {r['monto']:,.2f}".lower()]
-        if not vista:
-            st.caption("Ningún cargo coincide con el filtro.")
-            return
-        cols = ["Estado", "Mes", "Fecha", "Descripción", "Monto", "Situación"]
-        filas = _tabla_registros(vista, mes_de, cols, "tabla_bitec")
-        if not filas:
-            st.caption("Haz clic en un cargo para comprobarlo, marcarlo como no necesario o regresarlo a sin comprobar. "
-                       "Marca varias casillas para seleccionar más de un cargo (por ejemplo, varios cargos de una misma factura).")
-            return
-        if len(filas) > 1:
-            _acciones_varios_cargos(sb, cuenta, periodo, [vista[i]["id"] for i in filas], movs, cierre)
-            return
-        sel = vista[filas[0]]
-        pid = movs.loc[movs["id"] == sel["id"], "periodo_id"].iloc[0]
-        per_r = por_periodo.get(pid, periodo)
-        _detalle_registro(sb, cuenta, per_r, cierre.get(per_r["id"]) == "cerrado", sel, {}, {}, movs)
 
 
 def _detalle_registro(sb, cuenta: dict, periodo: dict, cerrado: bool, r: dict, sols: dict, gastos_por_sol: dict, movs: pd.DataFrame) -> None:
@@ -1316,10 +1269,6 @@ def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
             except Exception as e:
                 st.error(f"Archivo no reconocido: {e}")
 
-    if not cerrado:
-        with st.expander("📥 Importar avance anterior (.json)", expanded=False):
-            _importador(sb, cuenta)
-
     if todos.empty:
         st.info("Todavía no hay movimientos. Carga el estado de cuenta arriba.")
         return
@@ -1341,15 +1290,19 @@ def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
     vista = vista.reset_index(drop=True)
     det = _detalle_movs(sb, cuenta, periodo if alcance.startswith("Solo") else None)
     mostrar = vista[["fecha", "descripcion", "monto", "saldo", "estado", "motivo_espera", "nota_revisor"]].assign(estado=vista["estado"].map(NOMBRE_MOV))
-    mostrar.insert(2, "concepto", vista["id"].map(lambda i: det.get(i, {}).get("concepto", "")))
-    mostrar.insert(3, "solicitud", vista["id"].map(lambda i: det.get(i, {}).get("solicitud", "")))
-    mostrar.insert(4, "categoria", vista["id"].map(lambda i: det.get(i, {}).get("categoria", "")))
+    _banco_cfg = {}
+    if _usa_concepto_banco(cuenta) and "concepto_banco" in vista.columns:
+        mostrar.insert(2, "concepto_banco", vista["concepto_banco"].fillna("").astype(str).values)
+        _banco_cfg = {"concepto_banco": "Concepto del banco"}
+    mostrar.insert(2 + len(_banco_cfg), "concepto", vista["id"].map(lambda i: det.get(i, {}).get("concepto", "")))
+    mostrar.insert(3 + len(_banco_cfg), "solicitud", vista["id"].map(lambda i: det.get(i, {}).get("solicitud", "")))
+    mostrar.insert(4 + len(_banco_cfg), "categoria", vista["id"].map(lambda i: det.get(i, {}).get("categoria", "")))
     if corrido:
         mostrar["saldo_disp"] = vista["id"].map(corrido)
     ev = st.dataframe(mostrar, hide_index=True, use_container_width=True,
                       on_select="rerun", selection_mode="multi-row",
                       key=f"tabla_mov_{st.session_state.get('bit_ver', 0)}_{periodo['id']}_{estado}_{alcance}_{_firma(vista['id'])}",
-                      column_config={"fecha": "Fecha", "descripcion": "Descripción", "concepto": "Concepto", "solicitud": "Solicitud", "categoria": "Categoría",
+                      column_config={**_banco_cfg, "fecha": "Fecha", "descripcion": "Descripción", "concepto": "Concepto", "solicitud": "Solicitud", "categoria": "Categoría",
                                      "estado": "Estado", "motivo_espera": "Por qué está pendiente", "nota_revisor": "Nota del revisor",
                                      "monto": st.column_config.NumberColumn("Monto", format="$%.2f"), "saldo": st.column_config.NumberColumn("Saldo del banco", format="$%.2f"),
                                      "saldo_disp": st.column_config.NumberColumn("Saldo disponible", format="$%.2f")})
@@ -1386,116 +1339,6 @@ def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
                         if "esp_expl" in st.session_state:
                             del st.session_state["esp_expl"]
                         _cambiar(sb, sel["id"].tolist(), "en_espera", texto)
-
-
-def _importador(sb, cuenta: dict) -> None:
-    """Sube a la nube el avance (.json) de la app local: estado de cuenta, gastos comprobados con
-    sus facturas y PDF. Primero muestra una vista previa; no escribe nada hasta confirmar."""
-    ultimo = st.session_state.get("imp_reporte")
-    if ultimo:
-        partes = []
-        if ultimo["movimientos_nuevos"]:
-            partes.append(f"{ultimo['movimientos_nuevos']} movimiento(s) nuevo(s)")
-        if ultimo["gastos_importados"]:
-            partes.append(f"{ultimo['gastos_importados']} gasto(s) comprobado(s) con {ultimo['pdfs']} PDF")
-        if ultimo["no_necesarios"]:
-            partes.append(f"{ultimo['no_necesarios']} marcados como no necesarios")
-        if ultimo.get("solicitudes"):
-            partes.append(f"{ultimo['solicitudes']} solicitud(es) en borrador")
-        st.success("Importación terminada: " + (", ".join(partes) if partes else "no había nada nuevo") + ".")
-        for m in ultimo["omitidos"]:
-            st.caption(f"↷ Omitido — {m}")
-        for m in ultimo["errores"]:
-            st.warning(m)
-        if st.button("Cerrar este resumen", key="imp_cerrar_rep"):
-            del st.session_state["imp_reporte"]
-            st.rerun()
-        return
-    st.caption("Carga el avance que descargaste de la app anterior: el estado de cuenta, los gastos ya comprobados con sus facturas y los PDF, "
-               "y las solicitudes de la bitácora que aún no se comprueban. Todo queda como solicitudes en **borrador** para que lo revises y lo envíes. "
-               "Puedes repetirlo sin duplicar nada.")
-    ver = st.session_state.setdefault("imp_v", 0)
-    arch = st.file_uploader("Archivo de avance (.json)", type=["json"], key=f"imp_archivo_{ver}")
-    if arch is None:
-        return
-    try:
-        clave = (arch.name, arch.size, ver)
-        if st.session_state.get("imp_clave") != clave:
-            st.session_state.imp_plan = importar.planear(importar.leer_avance(arch.getvalue()))
-            st.session_state.imp_clave = clave
-        plan = st.session_state.imp_plan
-        diag = importar.diagnostico(sb, cuenta["id"], plan)
-    except importar.ErrorImportacion as e:
-        st.error(str(e))
-        return
-    except db.ErrorNube as e:
-        st.error(str(e))
-        return
-    except Exception as e:
-        st.error(f"No se pudo leer el avance: {e}")
-        return
-
-    guardado = str(plan["guardado_en"] or "")[:16].replace("T", " ")
-    if plan["fechas"]:
-        f0, f1 = plan["fechas"]
-        st.markdown(f"**Avance guardado el {guardado}** · formato {plan['banco'] or '—'} · movimientos del {f0} al {f1}")
-    else:
-        st.markdown(f"**Avance guardado el {guardado}** · sin estado de cuenta (solo solicitudes de la bitácora)")
-    if plan["fechas_solicitudes"]:
-        g0, g1 = plan["fechas_solicitudes"]
-        st.caption(f"Solicitudes con fecha del {g0} al {g1}: se guardan en el mes de su propia fecha.")
-    if plan["n_movimientos"]:
-        c = st.columns(4)
-        c[0].markdown(estilos.tarjeta("Movimientos", str(plan["n_movimientos"]), f"{diag['movimientos_nuevos']} nuevos · {diag['movimientos_existentes']} ya cargados", "acento"), unsafe_allow_html=True)
-        c[1].markdown(estilos.tarjeta("Gastos comprobados", str(diag["gastos_listos"]), "se importarán", "comprobado"), unsafe_allow_html=True)
-        c[2].markdown(estilos.tarjeta("Facturas", str(plan["n_facturas"]), f"{plan['n_pdfs']} con PDF · {plan['n_sin_pdf']} sin PDF", "acento"), unsafe_allow_html=True)
-        c[3].markdown(estilos.tarjeta("No necesarios", str(len(plan["no_necesarios"])), "se marcarán", "no_necesario"), unsafe_allow_html=True)
-    if plan["solicitudes"]:
-        d = st.columns(2)
-        d[0].markdown(estilos.tarjeta("Solicitudes sin comprobar", str(diag["solicitudes_nuevas"]), "se crearán en borrador", "pendiente"), unsafe_allow_html=True)
-        d[1].markdown(estilos.tarjeta("Ya en la nube", str(diag["solicitudes_existentes"]), "no se duplican", "acento"), unsafe_allow_html=True)
-        with st.expander("Ver las solicitudes del archivo"):
-            st.dataframe(pd.DataFrame(plan["solicitudes"])[["fecha", "category", "employee_name", "description", "request_number", "number_of_days", "number_of_people", "monto"]]
-                         .rename(columns={"fecha": "Fecha", "category": "Categoría", "employee_name": "Empleado", "description": "Descripción",
-                                          "request_number": "Request", "number_of_days": "Días", "number_of_people": "Personas", "monto": "Monto"}),
-                         hide_index=True, use_container_width=True)
-        aplic = sorted({str(x["applicant_origen"]) for x in plan["solicitudes"] if x.get("applicant_origen")})
-        if aplic:
-            st.caption(f"En el archivo aparecían como aplicante: {', '.join(aplic)}. En la nube quedan a nombre de quien tiene la cuenta ({cuenta['nombre']}).")
-    for a in plan["avisos"]:
-        st.warning(a)
-    if diag["gastos_ya_comprobados"]:
-        st.info(f"{len(diag['gastos_ya_comprobados'])} gasto(s) ya están comprobados en la nube y se omitirán.")
-    if diag["gastos_uuid_usado"]:
-        _tx = [str(x) for x in diag["gastos_uuid_usado"]]
-        _ids = list(dict.fromkeys(re.findall(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", " ".join(_tx))))
-        _usos = db.detalle_uuids_usados(sb, _ids) if _ids else {}
-        st.warning(f"{len(_tx)} gasto(s) usan una factura (UUID) que ya existe en otro gasto de la nube y no se importarán: " + "; ".join(_tx))
-        for _u in _ids:
-            if _usos.get(_u):
-                st.markdown(db.texto_uso_uuid(_u, _usos[_u]))
-    confirma = True
-    if plan["banco"] and cuenta.get("formato") and plan["banco"] != cuenta["formato"]:
-        st.warning(f"El avance es del formato «{plan['banco']}» y esta cuenta ({cuenta['nombre']}) usa «{cuenta['formato']}». "
-                   "Verifica que sea la cuenta correcta.")
-        confirma = st.checkbox("Sí, es la cuenta correcta", key="imp_confirma_cuenta")
-    nada = (diag["gastos_listos"] == 0 and diag["movimientos_nuevos"] == 0 and not plan["no_necesarios"]
-            and diag["solicitudes_nuevas"] == 0)
-    if nada:
-        st.caption("No hay nada nuevo que importar.")
-    if st.button("📥 Importar ahora", type="primary", key="imp_ejecutar", disabled=nada or not confirma):
-        barra = st.progress(0.0, text="Preparando…")
-        try:
-            rep = importar.ejecutar(sb, cuenta, plan, lambda p, t: barra.progress(p, text=t))
-        except db.ErrorNube as e:
-            st.error(f"La importación se detuvo: {e}")
-            return
-        st.session_state.imp_reporte = rep
-        _invalidar_catalogos()
-        st.session_state.pop("_periodos", None)
-        st.session_state.imp_v = ver + 1
-        st.session_state.pop("imp_clave", None)
-        st.rerun()
 
 
 def _comprobar_desde_estado(sb, cuenta: dict, periodo: dict, sel: pd.DataFrame, area: bool = False) -> None:
@@ -1559,6 +1402,9 @@ def _tab_pendientes(sb, cuenta: dict) -> None:
 
 def _tab_lotes(sb, cuenta: dict, periodos: list[dict]) -> None:
     _lotes_pago_aplicante(sb, cuenta, periodos, None, "tab")
+    st.divider()
+    st.markdown("##### 💳 Pagos recibidos")
+    _pagos_reembolsos(sb, cuenta, [cuenta], periodos, revisor=False)
 
 
 # ======================================================================
@@ -1726,23 +1572,6 @@ def _tab_enviados(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
         st.info("Este mes todavía no tiene movimientos. Carga el estado de cuenta en la pestaña «Estado de cuenta».")
         return
     movs = df.drop_duplicates("id")
-    try:
-        _sols_c = db.listar_solicitudes(sb, cuenta["id"], periodo["id"])
-        _gast_c = db.listar_gastos(sb, [x["id"] for x in _sols_c]) if _sols_c else []
-    except db.ErrorNube as e:
-        st.error(f"No se pudo cargar la información de los gastos: {e}. Vuelve a intentar en unos segundos.")
-        if st.button("🔄 Reintentar", key="reint_enviados"):
-            st.rerun()
-        return
-    cu = reportes.cuadre(reportes.con_devolucion(movs, _gast_c))
-    cols = st.columns(4)
-    for col, (est, titulo) in zip(cols, (("comprobado", "Comprobados"), ("no_necesario", "No necesarios"),
-                                         ("pendiente", "Sin comprobar"), ("en_espera", "Pendientes"))):
-        col.markdown(estilos.tarjeta(titulo, str(cu["por_estado"][est]["n"]), estilos.money_html(cu["por_estado"][est]["monto"]), est), unsafe_allow_html=True)
-    p = cu["por_estado"]
-    st.markdown(estilos.barra_progreso(p["comprobado"]["n"], p["no_necesario"]["n"], p["pendiente"]["n"], p["en_espera"]["n"]), unsafe_allow_html=True)
-    st.markdown(estilos.cuadre_html(cu), unsafe_allow_html=True)
-
     # ---- Datos del mes (una sola carga para todo lo que sigue) ----
     sols = db.listar_solicitudes(sb, cuenta["id"], periodo["id"])
     gastos = db.listar_gastos(sb, [x["id"] for x in sols]) if sols else []
@@ -3714,7 +3543,7 @@ def main() -> None:
         return
 
     # Control de sección (en lugar de st.tabs) para conservar la sección elegida después de cada acción.
-    secciones = ["🧾 Bitácora", "🏦 Estado de cuenta", "📤 Enviados a comprobación", "🚩 Pendientes devueltos", "💸 Lotes y pagos", "💳 Pagos recibidos"]
+    secciones = ["🧾 Bitácora", "🏦 Estado de cuenta", "📤 Enviados a comprobación", "🚩 Pendientes devueltos", "💸 Lotes y pagos"]
     elegida = st.segmented_control("Sección", secciones, default=secciones[0], label_visibility="collapsed", key="seccion")
     vista = elegida or st.session_state.get("_seccion_ult", secciones[0])
     st.session_state["_seccion_ult"] = vista
@@ -3727,10 +3556,8 @@ def main() -> None:
         _tab_enviados(sb, cuenta, periodo, cerrado)
     elif vista == secciones[3]:
         _tab_pendientes(sb, cuenta)
-    elif vista == secciones[4]:
-        _tab_lotes(sb, cuenta, periodos)
     else:
-        _pagos_reembolsos(sb, cuenta, [cuenta], periodos, revisor=False)
+        _tab_lotes(sb, cuenta, periodos)
     _visor_adjunto(sb)
 
 
