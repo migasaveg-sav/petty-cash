@@ -243,3 +243,46 @@ def _cuadre_html(c: dict) -> str:
     return (f'<div style="border-left:5px solid {C_CORAL_ALERTA};background:#FEF2F2;padding:8px 12px;border-radius:8px;margin:6px 0">'
             f'<b style="color:{C_CORAL_ALERTA}">✘ No cuadra</b> · {suma} = {c["n_suma"]} y el estado de cuenta tiene {c["n_total"]} movimientos '
             f'(diferencia {c["dif_n"]} mov. / {money_html(c["dif_monto"])})</div>')
+
+
+C_NARANJA = "#EA6A1E"
+C_NARANJA_HOVER = "#C2540F"
+C_NARANJA_SUAVE = "#FFF1E6"
+C_OSCURO = "#161B26"
+C_OSCURO_2 = "#0E121A"
+
+
+def aplicar_revisor() -> None:
+    """Tema solo para el revisor (naranja y oscuro). Se inyecta después del tema base y lo sobrescribe."""
+    st.markdown(f"""
+<style>
+section[data-testid="stSidebar"] {{ background: linear-gradient(180deg, {C_OSCURO} 0%, {C_OSCURO_2} 100%); }}
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"], section[data-testid="stSidebar"] small {{ color: #A9B1C3 !important; }}
+.sidebar-header-icon, .app-header-icon {{ background: {C_NARANJA}; }}
+section[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) {{ background: {C_NARANJA}; }}
+/* pestañas */
+[data-testid="stButtonGroup"] {{ background: #EDEEF2; }}
+[data-testid="stButtonGroup"] button:hover {{ background: rgba(234,106,30,.10) !important; }}
+[data-testid="stButtonGroup"] button[aria-checked="true"] p, [data-testid="stButtonGroup"] button[aria-checked="true"] span,
+[data-testid="stButtonGroup"] button[aria-pressed="true"] p, [data-testid="stButtonGroup"] button[aria-pressed="true"] span,
+[data-testid="stButtonGroup"] button[kind$="Active"] p, [data-testid="stButtonGroup"] button[kind$="Active"] span {{ color: {C_NARANJA} !important; }}
+[data-testid="stButtonGroup"] button[aria-checked="true"], [data-testid="stButtonGroup"] button[aria-pressed="true"], [data-testid="stButtonGroup"] button[kind$="Active"] {{
+    box-shadow: 0 1px 3px rgba(16,24,40,.14), inset 0 -2px 0 {C_NARANJA} !important; }}
+/* botones */
+.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {{ background-color: {C_NARANJA_SUAVE}; color: {C_NARANJA_HOVER}; border-color: {C_NARANJA}; }}
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] {{ background-color: {C_NARANJA}; border-color: {C_NARANJA}; }}
+.stButton > button[kind="primary"]:hover, .stFormSubmitButton > button[kind="primary"]:hover {{ background-color: {C_NARANJA_HOVER}; border-color: {C_NARANJA_HOVER}; }}
+/* secciones plegables oscuras */
+[data-testid="stExpander"] summary {{ background-color: {C_OSCURO}; border-bottom: 3px solid {C_NARANJA}; }}
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary p {{ color: #FFFFFF !important; }}
+[data-testid="stExpander"] summary svg {{ fill: #FFFFFF; color: #FFFFFF; }}
+[data-testid="stExpander"] summary:hover {{ background-color: #232A3A; }}
+[class*="st-key-mv-"] [data-testid="stExpander"] summary {{ background-color: #FFFFFF; border-bottom: none; }}
+[class*="st-key-mv-"] [data-testid="stExpander"] summary, [class*="st-key-mv-"] [data-testid="stExpander"] summary p {{ color: {C_TEXTO_OSCURO} !important; }}
+[class*="st-key-mv-"] [data-testid="stExpander"] summary svg {{ fill: {C_OSCURO}; color: {C_OSCURO}; }}
+[class*="st-key-mv-"] [data-testid="stExpander"] summary:hover {{ background-color: {C_NARANJA_SUAVE}; }}
+/* tarjetas: el color de acento pasa de morado a naranja */
+.summary-box[style*="{C_ACENTO}"] {{ --accent-color: {C_NARANJA} !important; }}
+h1, h2, h3, h4, h5 {{ color: {C_OSCURO}; }}
+</style>
+""", unsafe_allow_html=True)
