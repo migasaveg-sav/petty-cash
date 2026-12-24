@@ -1,4 +1,4 @@
-"""Estilo visual de la app en la nube (misma paleta y apariencia de la app local).
+"""Estilo visual de la app en la nube (tema morado: barra lateral degradada, pestañas tipo píldora, tarjetas con borde inferior).
 
 Colores pedidos por el usuario para la bitácora: encabezado rojo #DC143C y borde #344B4A.
 """
@@ -6,30 +6,34 @@ from __future__ import annotations
 
 import streamlit as st
 
-C_FONDO = "#EEF1F6"
+C_FONDO = "#F6F7FB"
 C_TARJETA = "#FFFFFF"
 C_TARJETA_ALT = "#F8FAFC"
-C_BORDE = "#7C8AA0"
-C_BORDE_SUAVE = "#E3E8F0"
+C_BORDE = "#CBD2E1"
+C_BORDE_SUAVE = "#E6E9F2"
 C_TEXTO_OSCURO = "#111827"
-C_TEXTO_SECUNDARIO = "#475569"
+C_TEXTO_SECUNDARIO = "#5B6478"
 C_BORDE_BITACORA = "#344B4A"
-C_NAVY = "#192333"
-C_NAVY_SUAVE = "#28334A"
-C_SLATE = "#475569"
-C_ACENTO = "#2F5FE0"
-C_ACENTO_HOVER = "#2449B8"
-C_ACENTO_SUAVE = "#E8EEFD"
+C_NAVY = "#1F1B3A"
+C_NAVY_SUAVE = "#2E2A52"
+C_SLATE = "#64748B"
+C_ACENTO = "#6D28D9"
+C_ACENTO_HOVER = "#5B21B6"
+C_ACENTO_SUAVE = "#F1EAFE"
+C_MORADO_BARRA = "#4C1D95"
+C_MORADO_BARRA_2 = "#3B1578"
 C_CORAL_ALERTA = "#DC2626"
-C_AMARILLO_ACENTO = "#B45309"
-C_GRIS_INACTIVO = "#64748B"
-C_VERDE_OK = "#15803D"
+C_AMARILLO_ACENTO = "#D97706"
+C_AMBAR = "#F59E0B"
+C_GRIS_INACTIVO = "#94A3B8"
+C_VERDE_OK = "#10B981"
+C_VERDE_TEXTO = "#15803D"
 C_BITACORA_HEADER = "#DC143C"
 C_DIFERENCIA_AMARILLO = "#FFF2CC"
 C_PENDIENTE = "#7C3AED"
 
-TONOS = {  # color del borde izquierdo de las tarjetas según el estado
-    "pendiente": C_SLATE, "comprobado": C_VERDE_OK, "no_necesario": C_GRIS_INACTIVO, "en_espera": C_PENDIENTE,
+TONOS = {  # color del borde inferior de las tarjetas según el estado
+    "pendiente": C_AMBAR, "comprobado": C_VERDE_OK, "no_necesario": C_GRIS_INACTIVO, "en_espera": C_PENDIENTE,
     "alerta": C_AMARILLO_ACENTO, "acento": C_ACENTO, "rojo": C_BITACORA_HEADER,
 }
 
@@ -47,42 +51,48 @@ h1, h2, h3, h4, h5 {{ color: {C_NAVY}; font-weight: 700; letter-spacing: -0.01em
 /* -------- Encabezado -------- */
 .app-header {{ display: flex; align-items: center; gap: 14px; padding-bottom: 14px; margin-bottom: 8px; }}
 .app-header-icon {{ width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0; font-size: 1.4rem;
-    background: linear-gradient(135deg, {C_ACENTO}, {C_NAVY}); display: flex; align-items: center; justify-content: center; }}
+    background: linear-gradient(135deg, {C_ACENTO}, {C_MORADO_BARRA}); display: flex; align-items: center; justify-content: center; }}
 .app-header-text h1 {{ margin: 0; font-size: 1.5rem; line-height: 1.2; }}
 .app-header-text p {{ margin: 2px 0 0 0; color: {C_TEXTO_SECUNDARIO}; font-size: 0.88rem; }}
 .usuario-chip {{ text-align: right; line-height: 1.25; color: {C_NAVY}; }}
 .usuario-chip small {{ color: {C_TEXTO_SECUNDARIO}; }}
 
-/* -------- Navegación por secciones (segmented control) -------- */
-[data-testid="stButtonGroup"] button[role="radio"] {{ border: 1.5px solid {C_BORDE}; font-weight: 600; color: {C_NAVY}; background: {C_TARJETA}; }}
-[data-testid="stButtonGroup"] button[role="radio"] p {{ color: {C_NAVY}; font-weight: 600; }}
-[data-testid="stButtonGroup"] button[role="radio"]:hover {{ background: {C_ACENTO_SUAVE}; }}
-[data-testid="stButtonGroup"] button[role="radio"][aria-checked="true"] {{ background: {C_NAVY} !important; border-color: {C_NAVY} !important; }}
-[data-testid="stButtonGroup"] button[role="radio"][aria-checked="true"] p, [data-testid="stButtonGroup"] button[role="radio"][aria-checked="true"] span {{ color: #FFFFFF !important; }}
+/* -------- Navegación por secciones: pestañas tipo píldora (la activa en blanco, con letra morada) -------- */
+[data-testid="stButtonGroup"] {{ background: #ECEEF5; border: 1px solid {C_BORDE_SUAVE}; border-radius: 12px; padding: 4px; display: inline-flex; gap: 2px; max-width: 100%; flex-wrap: wrap; }}
+[data-testid="stButtonGroup"] button {{ background: transparent !important; border: none !important; border-radius: 9px !important; box-shadow: none !important; min-height: 2.2rem; }}
+[data-testid="stButtonGroup"] button p, [data-testid="stButtonGroup"] button span {{ color: {C_TEXTO_SECUNDARIO} !important; font-weight: 500; }}
+[data-testid="stButtonGroup"] button:hover {{ background: rgba(109,40,217,.08) !important; }}
+[data-testid="stButtonGroup"] button[aria-checked="true"], [data-testid="stButtonGroup"] button[aria-pressed="true"], [data-testid="stButtonGroup"] button[kind$="Active"] {{
+    background: #FFFFFF !important; box-shadow: 0 1px 3px rgba(16,24,40,.14) !important; }}
+[data-testid="stButtonGroup"] button[aria-checked="true"] p, [data-testid="stButtonGroup"] button[aria-checked="true"] span,
+[data-testid="stButtonGroup"] button[aria-pressed="true"] p, [data-testid="stButtonGroup"] button[aria-pressed="true"] span,
+[data-testid="stButtonGroup"] button[kind$="Active"] p, [data-testid="stButtonGroup"] button[kind$="Active"] span {{ color: {C_ACENTO} !important; font-weight: 600; }}
 
-/* -------- Expanders: encabezado oscuro (secciones) -------- */
-[data-testid="stExpander"] {{ border: 1px solid {C_BORDE_SUAVE}; border-radius: 10px; overflow: hidden;
-    background-color: {C_TARJETA}; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }}
-[data-testid="stExpander"] summary {{ background-color: {C_NAVY}; color: #FFFFFF !important; font-weight: 600; padding: 11px 16px; }}
-[data-testid="stExpander"] summary p {{ color: #FFFFFF !important; }}
-[data-testid="stExpander"] summary svg {{ fill: #FFFFFF; color: #FFFFFF; }}
-[data-testid="stExpander"] summary:hover {{ background-color: {C_NAVY_SUAVE}; }}
+/* -------- Secciones plegables y recuadros: encabezado claro con línea inferior -------- */
+[data-testid="stExpander"] {{ border: 1px solid {C_BORDE_SUAVE}; border-radius: 12px; overflow: hidden;
+    background-color: {C_TARJETA}; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.05); }}
+[data-testid="stExpander"] summary {{ background-color: {C_TARJETA}; color: {C_NAVY} !important; font-weight: 600; padding: 12px 18px; border-bottom: 1px solid {C_BORDE_SUAVE}; }}
+[data-testid="stExpander"] summary p {{ color: {C_NAVY} !important; }}
+[data-testid="stExpander"] summary svg {{ fill: {C_NAVY}; color: {C_NAVY}; }}
+[data-testid="stExpander"] summary:hover {{ background-color: {C_ACENTO_SUAVE}; }}
+[data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"]) {{ border-radius: 12px; }}
+div[data-testid="stVerticalBlockBorderWrapper"] {{ border-color: {C_BORDE_SUAVE}; }}
 
 /* Renglones compactos del desglose: encabezado claro con borde de color del estado */
-[class*="st-key-mv-"] [data-testid="stExpander"] {{ border-radius: 6px; border-left: 5px solid {C_SLATE}; margin-bottom: -6px; }}
+[class*="st-key-mv-"] [data-testid="stExpander"] {{ border-radius: 8px; border-left: 5px solid {C_SLATE}; margin-bottom: -6px; }}
 [class*="st-key-mv-"] [data-testid="stExpander"] summary {{ background-color: {C_TARJETA}; color: {C_TEXTO_OSCURO} !important; font-weight: 500;
-    padding: 6px 12px; font-size: 0.86rem; }}
+    padding: 6px 12px; font-size: 0.86rem; border-bottom: none; }}
 [class*="st-key-mv-"] [data-testid="stExpander"] summary p {{ color: {C_TEXTO_OSCURO} !important; font-size: 0.86rem; }}
 [class*="st-key-mv-"] [data-testid="stExpander"] summary svg {{ fill: {C_NAVY}; color: {C_NAVY}; }}
 [class*="st-key-mv-"] [data-testid="stExpander"] summary:hover {{ background-color: {C_ACENTO_SUAVE}; }}
 [class*="st-key-mv-comprobado-"] [data-testid="stExpander"] {{ border-left-color: {C_VERDE_OK}; }}
 [class*="st-key-mv-no_necesario-"] [data-testid="stExpander"] {{ border-left-color: {C_GRIS_INACTIVO}; }}
-[class*="st-key-mv-pendiente-"] [data-testid="stExpander"] {{ border-left-color: {C_AMARILLO_ACENTO}; }}
+[class*="st-key-mv-pendiente-"] [data-testid="stExpander"] {{ border-left-color: {C_AMBAR}; }}
 [class*="st-key-mv-"][class*="-dif-"] [data-testid="stExpander"] summary {{ background-color: {C_DIFERENCIA_AMARILLO}; }}
 
 /* -------- Botones -------- */
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
-    background-color: {C_TARJETA}; color: {C_NAVY}; border: 1.5px solid {C_BORDE}; border-radius: 8px; font-weight: 600; transition: all 0.12s ease; }}
+    background-color: {C_TARJETA}; color: {C_NAVY}; border: 1.5px solid {C_BORDE}; border-radius: 9px; font-weight: 600; transition: all 0.12s ease; }}
 .stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {{
     background-color: {C_ACENTO_SUAVE}; color: {C_ACENTO_HOVER}; border-color: {C_ACENTO}; }}
 .stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] {{
@@ -91,25 +101,32 @@ h1, h2, h3, h4, h5 {{ color: {C_NAVY}; font-weight: 700; letter-spacing: -0.01em
     background-color: {C_ACENTO_HOVER}; color: #FFFFFF; border-color: {C_ACENTO_HOVER}; }}
 .stButton > button[kind="primary"] p {{ color: #FFFFFF !important; }}
 
-/* -------- Barra lateral oscura -------- */
-section[data-testid="stSidebar"] {{ background-color: {C_NAVY}; }}
+/* -------- Barra lateral morada con degradado -------- */
+section[data-testid="stSidebar"] {{ background: linear-gradient(180deg, {C_MORADO_BARRA} 0%, {C_MORADO_BARRA_2} 100%); }}
 section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] p, section[data-testid="stSidebar"] span,
 section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3,
 section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {{ color: #FFFFFF; }}
-section[data-testid="stSidebar"] [data-testid="stCaptionContainer"], section[data-testid="stSidebar"] small {{ color: #AEB8CC !important; }}
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"], section[data-testid="stSidebar"] small {{ color: #D9CCF5 !important; }}
 section[data-testid="stSidebar"] [data-baseweb="select"] * {{ color: {C_TEXTO_OSCURO}; }}
-section[data-testid="stSidebar"] [data-baseweb="select"] > div {{ border-radius: 8px !important; }}
+section[data-testid="stSidebar"] [data-baseweb="select"] > div {{ border-radius: 9px !important; }}
 section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {{ color: #FFFFFF; font-weight: 600; font-size: 0.88rem; }}
-.sidebar-header {{ display: flex; align-items: center; gap: 10px; padding: 2px 0 16px 0; margin-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.12); }}
+section[data-testid="stSidebar"] hr {{ border-color: rgba(255,255,255,0.14); }}
+/* «Ir a»: opciones como botones de menú (sin el circulito) */
+section[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"] {{ padding: 8px 12px; border-radius: 9px; margin: 0 0 2px 0; width: 100%; cursor: pointer; }}
+section[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child {{ display: none; }}
+section[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"]:hover {{ background: rgba(255,255,255,0.08); }}
+section[data-testid="stSidebar"] [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) {{ background: {C_ACENTO}; }}
+.sidebar-header {{ display: flex; align-items: center; gap: 10px; padding: 2px 0 16px 0; margin-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.14); }}
 .sidebar-header-icon {{ width: 34px; height: 34px; border-radius: 9px; background-color: {C_ACENTO}; display: flex; align-items: center; justify-content: center; font-size: 1.05rem; flex-shrink: 0; }}
 .sidebar-header span {{ color: #FFFFFF; font-weight: 700; font-size: 1.02rem; }}
 
-/* -------- Tarjetas de resumen -------- */
-.summary-box {{ background-color: {C_TARJETA}; border-radius: 12px; padding: 14px 16px; border: 1px solid {C_BORDE_SUAVE};
-    border-left: 4px solid var(--accent-color, {C_ACENTO}); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06); margin-bottom: 8px; }}
+/* -------- Tarjetas de resumen: borde inferior de color y etiqueta tipo chip -------- */
+.summary-box {{ background-color: {C_TARJETA}; border-radius: 12px; padding: 14px 16px 12px 16px; border: 1px solid {C_BORDE_SUAVE};
+    border-bottom: 4px solid var(--accent-color, {C_ACENTO}); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06); margin-bottom: 8px; }}
 .summary-title {{ font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: {C_TEXTO_SECUNDARIO}; margin-bottom: 6px; }}
-.summary-count {{ font-size: 1.8rem; font-weight: 800; color: {C_TEXTO_OSCURO}; line-height: 1; }}
-.summary-amount {{ font-size: 0.9rem; color: {C_TEXTO_SECUNDARIO}; margin-top: 4px; font-weight: 500; }}
+.summary-count {{ font-size: 1.8rem; font-weight: 800; color: {C_TEXTO_OSCURO}; line-height: 1.1; }}
+.summary-amount {{ display: inline-block; margin-top: 8px; padding: 2px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; color: {C_TEXTO_OSCURO};
+    background: color-mix(in srgb, var(--accent-color, {C_ACENTO}) 14%, #FFFFFF); }}
 .progreso {{ height: 12px; background: {C_BORDE_SUAVE}; border-radius: 6px; overflow: hidden; display: flex; margin: 6px 0 4px 0; }}
 .progreso > div {{ height: 100%; }}
 .leyenda-progreso {{ font-size: 0.82rem; color: {C_TEXTO_SECUNDARIO}; margin-bottom: 16px; }}
@@ -121,7 +138,7 @@ section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {{ color: #FFFF
 [class*="st-key-sol-"], [class*="st-key-sol-"] [data-testid="stVerticalBlockBorderWrapper"] {{ border: 1px solid {C_BORDE_BITACORA}; border-radius: 6px; background: {C_TARJETA}; }}
 
 /* -------- Mensajes -------- */
-[data-testid="stAlert"] {{ border-radius: 8px; }}
+[data-testid="stAlert"] {{ border-radius: 10px; }}
 
 /* -------- Ventana «Comprobar gasto» (diálogo): fondo sólido y cálido, distinto del resto de la página -------- */
 [data-testid="stDialog"] {{ background: rgba(25,35,51,.68) !important; }}
@@ -147,6 +164,7 @@ section[role="dialog"] [class*="st-key-cmp_tarjeta_"] * {{ color: #111827; }}
 section[role="dialog"] [data-testid="stForm"] {{ background: #FFFFFF !important; border: 1.5px solid #8A4B00 !important; }}
 section[role="dialog"] [data-testid="stAlert"] {{ background: #FFFFFF !important; border: 1.5px solid #8A4B00; }}
 section[role="dialog"] [data-testid="stExpander"] details {{ border: 2px solid #8A4B00 !important; background: #FFFFFF !important; }}
+section[role="dialog"] [data-testid="stExpander"] summary {{ background-color: {C_NAVY} !important; }}
 section[role="dialog"] [data-testid="stExpander"] summary, section[role="dialog"] [data-testid="stExpander"] summary * {{ color: #FFFFFF !important; }}
 </style>
 """, unsafe_allow_html=True)
@@ -165,8 +183,9 @@ def encabezado(subtitulo: str = "Concilia estados de cuenta contra CFDI y lleva 
 
 def tarjeta(titulo: str, valor: str, sub: str = "", tono: str = "acento") -> str:
     color = TONOS.get(tono, C_ACENTO)
+    chip = f'<div class="summary-amount">{sub}</div>' if sub else '<div class="summary-amount" style="visibility:hidden">&nbsp;</div>'
     return (f'<div class="summary-box" style="--accent-color:{color}"><div class="summary-title">{titulo}</div>'
-            f'<div class="summary-count">{valor}</div><div class="summary-amount">{sub or "&nbsp;"}</div></div>')
+            f'<div class="summary-count">{valor}</div>{chip}</div>')
 
 
 def barra_progreso(comprobados: int, no_necesarios: int, sin_comprobar: int, pendientes: int = 0) -> str:
@@ -209,7 +228,7 @@ def resumen_tarjeta_html(r: dict) -> str:
         h += fila("Diferencia", dif, False, "#B91C1C" if abs(dif) >= 0.005 else "#15803D") + fila("Total card (límite de la cuenta)", r["limite"], True)
     else:
         h += '<tr><td colspan="2" style="color:#64748B;font-size:0.82rem;padding-top:4px">Esta cuenta no tiene límite configurado (Total card).</td></tr>'
-    return (f'<div style="border:1px solid #E2E8F0;background:#F8FAFC;border-radius:8px;padding:8px 14px;margin:6px 0;display:inline-block;min-width:360px">'
+    return (f'<div style="border:1px solid #E2E8F0;background:#F8FAFC;border-radius:10px;padding:8px 14px;margin:6px 0;display:inline-block;min-width:360px">'
             f'<div style="font-weight:700;margin-bottom:4px">💳 Resumen de la tarjeta</div><table style="border-collapse:collapse">{h}</table></div>')
 
 
@@ -218,9 +237,9 @@ def _cuadre_html(c: dict) -> str:
     n = lambda k: por[k]["n"]
     suma = f'{n("comprobado")} + {n("no_necesario")} + {n("pendiente")} + {n("en_espera")}'
     if c["cuadra"]:
-        return (f'<div style="border-left:5px solid {C_VERDE_OK};background:#F0FDF4;padding:8px 12px;border-radius:6px;margin:6px 0">'
-                f'<b style="color:{C_VERDE_OK}">✔ El estado de cuenta cuadra</b> · comprobados + no necesarios + sin comprobar + pendientes = '
+        return (f'<div style="border-left:5px solid {C_VERDE_OK};background:#ECFDF5;padding:8px 12px;border-radius:8px;margin:6px 0">'
+                f'<b style="color:{C_VERDE_TEXTO}">✔ El estado de cuenta cuadra</b> · comprobados + no necesarios + sin comprobar + pendientes = '
                 f'{suma} = <b>{c["n_total"]}</b> movimientos · {money_html(c["monto_total"])}</div>')
-    return (f'<div style="border-left:5px solid {C_CORAL_ALERTA};background:#FEF2F2;padding:8px 12px;border-radius:6px;margin:6px 0">'
+    return (f'<div style="border-left:5px solid {C_CORAL_ALERTA};background:#FEF2F2;padding:8px 12px;border-radius:8px;margin:6px 0">'
             f'<b style="color:{C_CORAL_ALERTA}">✘ No cuadra</b> · {suma} = {c["n_suma"]} y el estado de cuenta tiene {c["n_total"]} movimientos '
             f'(diferencia {c["dif_n"]} mov. / {money_html(c["dif_monto"])})</div>')
