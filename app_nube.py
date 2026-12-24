@@ -266,7 +266,7 @@ def _sat_resultado(f: dict) -> None:
         f"🛰️ {texto} · consultado {res['consultado']} · {f.get('nombre_emisor') or ''} {money_md(f.get('monto_total'))}")
 
 
-APP_VERSION = "3X"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
+APP_VERSION = "3Z"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
 TOPE_PERSONA = 500.0     # política interna: tope de comida por persona
 PCT_PROPINA = 10.0       # % de propina permitido sobre el tope
 
@@ -2011,8 +2011,10 @@ def _panel_pendientes(sb, cuenta: dict) -> None:
         filas.append({"Banco / cuenta": banco, "Fecha": m.fecha, "Descripción": m.descripcion, "Monto": abs(float(m.monto)),
                       "Por qué está pendiente": m.motivo_espera or "", "Días": dias, "Nota del revisor": nota})
     total = sum(f["Monto"] for f in filas)
-    with st.container(border=True, key="panel-pendientes"):
-        st.markdown(f"#### ⏳ Pendientes · {len(filas)} movimiento(s) · {money_md(total)}" if filas else "#### 🚩 Gastos devueltos por el revisor")
+    titulo = f"⏳ Pendientes · {len(filas)} movimiento(s) · {money_md(total)}" if filas else "🚩 Gastos devueltos por el revisor"
+    if filas and devueltos:
+        titulo += f" · 🚩 {len(devueltos)} gasto(s) devuelto(s)"
+    with st.container(key="panel-pendientes"), st.expander(titulo, expanded=False):
         if filas:
             tabla = pd.DataFrame(filas)
             st.dataframe(tabla.style.apply(lambda col: ["color:#B91C1C;font-weight:700" if (isinstance(v, (int, float)) and v >= 15) else "" for v in col], subset=["Días"])
@@ -2140,7 +2142,7 @@ def _vista_revisor(sb) -> None:
         if cuenta.get("limite_reembolso"):
             st.caption(f"Límite de reembolso: {money_md(cuenta['limite_reembolso'])}")
 
-    secciones = ["📥 Cola de revisión", "🏦 Estado de cuenta", "💸 Lotes y pagos", "💳 Pagos y reembolsos", "↩️ Devoluciones", "📊 Resumen y cierre de mes", "⬇️ Descargas"]
+    secciones = [":material/inbox: Cola de revisión", ":material/account_balance: Estado de cuenta", ":material/sync_alt: Lotes y pagos", ":material/payments: Pagos y reembolsos", ":material/undo: Devoluciones", ":material/bar_chart: Resumen y cierre de mes", ":material/download: Descargas"]
     elegida = st.segmented_control("Sección", secciones, default=secciones[0], label_visibility="collapsed", key="rev_seccion")
     vista = elegida or st.session_state.get("_rev_seccion_ult", secciones[0])
     st.session_state["_rev_seccion_ult"] = vista
@@ -3532,18 +3534,18 @@ def main() -> None:
         if cuenta.get("limite_reembolso"):
             st.caption(f"Límite de reembolso: {money_md(cuenta['limite_reembolso'])}")
         st.divider()
-        vista_app = st.radio("Ir a", ["🧾 Mi caja chica", "🔎 Buscar pagos"], key="vista_app")
+        vista_app = st.radio("Ir a", [":material/wallet: Mi caja chica", ":material/search: Buscar pagos"], key="vista_app")
 
     if st.session_state.get("comprobando"):
         _abrir_ventana_comprobar(sb, cuenta, st.session_state.comprobando, st.session_state.tol)
     _panel_pendientes(sb, cuenta)
-    if vista_app == "🔎 Buscar pagos":
+    if vista_app == ":material/search: Buscar pagos":
         _pagina_busqueda(sb, cuenta, periodos)
         _visor_adjunto(sb)
         return
 
     # Control de sección (en lugar de st.tabs) para conservar la sección elegida después de cada acción.
-    secciones = ["🧾 Bitácora", "🏦 Estado de cuenta", "📤 Enviados a comprobación", "🚩 Pendientes devueltos", "💸 Lotes y pagos"]
+    secciones = [":material/receipt_long: Bitácora", ":material/account_balance: Estado de cuenta", ":material/outbox: Enviados a comprobación", ":material/flag: Pendientes devueltos", ":material/sync_alt: Lotes y pagos"]
     elegida = st.segmented_control("Sección", secciones, default=secciones[0], label_visibility="collapsed", key="seccion")
     vista = elegida or st.session_state.get("_seccion_ult", secciones[0])
     st.session_state["_seccion_ult"] = vista
