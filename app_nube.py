@@ -266,7 +266,7 @@ def _sat_resultado(f: dict) -> None:
         f"🛰️ {texto} · consultado {res['consultado']} · {f.get('nombre_emisor') or ''} {money_md(f.get('monto_total'))}")
 
 
-APP_VERSION = "3Z"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
+APP_VERSION = "4A"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
 TOPE_PERSONA = 500.0     # política interna: tope de comida por persona
 PCT_PROPINA = 10.0       # % de propina permitido sobre el tope
 
@@ -2133,6 +2133,7 @@ def _vista_revisor(sb) -> None:
     actual = f"{hoy.year}-{hoy.month:02d}"
     etiquetas = [db.etiqueta_periodo(p) for p in periodos]
     nombres = [c["nombre"] for c in cuentas]
+    estilos.aplicar_revisor()
     with st.sidebar:
         st.markdown('<div class="sidebar-header"><div class="sidebar-header-icon">🧮</div><span>Revisor</span></div>', unsafe_allow_html=True)
         _sel_cuenta = st.selectbox("Cuenta", nombres, key="rev_cuenta")
@@ -2142,7 +2143,7 @@ def _vista_revisor(sb) -> None:
         if cuenta.get("limite_reembolso"):
             st.caption(f"Límite de reembolso: {money_md(cuenta['limite_reembolso'])}")
 
-    secciones = [":material/inbox: Cola de revisión", ":material/account_balance: Estado de cuenta", ":material/sync_alt: Lotes y pagos", ":material/payments: Pagos y reembolsos", ":material/undo: Devoluciones", ":material/bar_chart: Resumen y cierre de mes", ":material/download: Descargas"]
+    secciones = [":material/inbox: Cola de revisión", ":material/account_balance: Estado de cuenta", ":material/sync_alt: Lotes y pagos", ":material/payments: Pagos y reembolsos", ":material/undo: Devoluciones", ":material/download: Descargas"]
     elegida = st.segmented_control("Sección", secciones, default=secciones[0], label_visibility="collapsed", key="rev_seccion")
     vista = elegida or st.session_state.get("_rev_seccion_ult", secciones[0])
     st.session_state["_rev_seccion_ult"] = vista
@@ -2159,8 +2160,6 @@ def _vista_revisor(sb) -> None:
         _pagos_reembolsos(sb, cuenta, cuentas, periodos, revisor=True)
     elif vista == secciones[4]:
         _devoluciones_revisor(sb, cuenta, cuentas, periodos)
-    elif vista == secciones[5]:
-        _resumen_revisor(sb, cuentas, periodo)
     else:
         _descargas_revisor(sb, cuentas, periodos, cuenta, periodo)
     _visor_adjunto(sb)
@@ -2186,18 +2185,6 @@ def _cola_revision(sb, cuenta: dict, periodo: dict) -> None:
             f["situacion"] = (ETQ_POR_REVISOR if f["solicitud_estado"] == "enviado_revision"
                               else f"{f['situacion']} · comprobado por el revisor")
     # Solicitudes abiertas (borrador / sin gasto) no tienen movimiento ligado y no aparecen aquí.
-
-    # ---- Tarjetas ----
-    def _suma(estado):
-        sub = [f for f in filas if f["solicitud_estado"] == estado]
-        return len(sub), sum(f["monto"] for f in sub)
-    cols = st.columns(4)
-    for col, (estado, titulo, tono) in zip(cols, (("enviado_revision", "Por revisar", "acento"), ("con_pendientes", "Devueltas al aplicante", "rojo"),
-                                                  ("en_lote", "En lote · por pagar", "alerta"), ("pagado", "Pagadas", "comprobado"))):
-        n, m = _suma(estado)
-        col.markdown(estilos.tarjeta(titulo, str(n), estilos.money_html(m), tono), unsafe_allow_html=True)
-    cu = reportes.cuadre(reportes.con_devolucion(df.drop_duplicates("id"), gastos))
-    st.markdown(estilos.cuadre_html(cu), unsafe_allow_html=True)
 
     # ---- Envíos por fecha: revisar y aprobar cada envío por separado (o todos juntos) ----
     try:
@@ -2844,7 +2831,6 @@ def _movs_devolucion_colaborador(sb, cuentas_vistas: list[dict], nombre_cta: dic
                    "Para agregarlo: Estado de cuenta → selecciona el movimiento → «Pasar al rubro correcto» → Pendiente → motivo «Devolución del colaborador».")
         return
     total = sum(f["Monto"] for f in filas)
-    st.markdown(estilos.tarjeta("Por devolver (movimientos del banco)", str(len(filas)), estilos.money_html(total), "rojo"), unsafe_allow_html=True)
     evm = st.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True, height=min(36 * (len(filas) + 1) + 4, 300),
                        on_select="rerun", selection_mode="multi-row", key=f"tabla_movdev_{st.session_state.get('rev_ver', 0)}_{_firma(ids_mov)}",
                        column_config={"Monto": st.column_config.NumberColumn("Monto", format="$%.2f"), "Días pendiente": st.column_config.NumberColumn("Días pendiente", format="%d")})
@@ -2876,10 +2862,6 @@ def _devoluciones_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[
     mes = {p["id"]: db.etiqueta_periodo(p) for p in periodos}
     pend = [d for d in devs if d["estado"] == "por_devolver"]
     hechas = [d for d in devs if d["estado"] == "devuelto"]
-    k = st.columns(3)
-    k[0].markdown(estilos.tarjeta("Por devolver", str(len(pend)), estilos.money_html(sum(float(d["monto"]) for d in pend)), "rojo"), unsafe_allow_html=True)
-    k[1].markdown(estilos.tarjeta("Ya devueltas", str(len(hechas)), estilos.money_html(sum(float(d["monto"]) for d in hechas)), "comprobado"), unsafe_allow_html=True)
-    k[2].markdown(estilos.tarjeta("Total", str(len(devs)), estilos.money_html(sum(float(d["monto"]) for d in devs)), "acento"), unsafe_allow_html=True)
     if pend:
         por_col: dict[tuple, float] = {}
         for d in pend:
@@ -2988,35 +2970,6 @@ def _mes_de(fecha) -> str:
     return str(fecha)[:7]
 
 
-def _tarjeta_disponibilidad(sb, cuenta: dict) -> None:
-    """Cruce de fondos de la cuenta a una fecha de corte: gasto neto (sin «no necesarios») contra pagos acumulados y saldo de la tarjeta."""
-    st.markdown("##### 🧮 Disponibilidad de recursos")
-    corte = st.date_input("Fecha de corte", value=hoy_cdmx(), key=f"pr_corte_{cuenta['id']}",
-                          help="Considera los movimientos y los pagos con fecha hasta este día (de todos los meses).")
-    try:
-        movs = db.listar_movimientos(sb, cuenta["id"])
-        pagos = db.listar_pagos_cuenta(sb, cuenta["id"])
-    except db.ErrorNube:
-        st.caption("No se pudo calcular la disponibilidad.")
-        return
-    d = reportes.disponibilidad(movs, pagos, corte, cuenta.get("limite_reembolso"))
-    k = st.columns(4)
-    k[0].markdown(estilos.tarjeta("Gasto neto a la fecha", "sin «no necesarios»", estilos.money_html(d["gasto_neto"]), "acento"), unsafe_allow_html=True)
-    k[1].markdown(estilos.tarjeta("Pagado a la fecha", "AP / PY", estilos.money_html(d["pagado"]), "comprobado"), unsafe_allow_html=True)
-    xr = d["por_reponer"]
-    k[2].markdown(estilos.tarjeta("Por reponer" if xr >= 0 else "Fondos de sobra", "gasto neto − pagado", estilos.money_html(abs(xr)), "alerta" if xr > 0.005 else "comprobado"), unsafe_allow_html=True)
-    k[3].markdown(estilos.tarjeta("Saldo de la tarjeta", "estado de cuenta", estilos.money_html(d["saldo"]) if d["saldo"] is not None else "—", "pendiente"), unsafe_allow_html=True)
-    p = d["por_estado"]
-    st.caption(f"Gasto neto = comprobados {money_md(p['comprobado'])} + pendientes {money_md(p['en_espera'])} + sin comprobar {money_md(p['pendiente'])}. "
-               f"Excluye {money_md(d['no_necesarios'])} de «no necesarios».")
-    if d["limite"] is not None and d["saldo"] is not None:
-        gastado = d["gastado_limite"]
-        st.caption(f"Límite de la cuenta {money_md(d['limite'])}: saldo {money_md(d['saldo'])} → "
-                   + (f"gastado del límite {money_md(gastado)}." if gastado >= 0 else f"el saldo supera el límite por {money_md(-gastado)}."))
-    elif d["limite"] is None:
-        st.caption("Esta cuenta no tiene límite configurado (script 016).")
-
-
 def _form_pago(sb, cuenta: dict, periodos: list[dict]) -> None:
     """Captura de un pago real: fecha, mes al que se aplica, número de AP o PY, monto y comprobante opcional."""
     with st.expander("➕ Registrar pago", expanded=False):
@@ -3051,8 +3004,6 @@ def _pagos_reembolsos(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict
     nombre_cta = {c["id"]: c["nombre"] for c in cuentas}
     todas = False
     if revisor:
-        _tarjeta_disponibilidad(sb, cuenta)
-        st.divider()
         _form_pago(sb, cuenta, periodos)
         c1, c2 = st.columns([1.4, 1.4])
         todas = c1.radio("Mostrar", ["Esta cuenta", "Todas las cuentas"], horizontal=True, key="pr_alc") == "Todas las cuentas"
@@ -3069,12 +3020,14 @@ def _pagos_reembolsos(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict
         devs = [d for d in db.listar_devoluciones(sb, cid) if d["estado"] == "devuelto"]
     except db.ErrorNube:
         devs = []
-    total_pagado = sum(float(p["monto"]) for p in pagos)
-    k = st.columns(3)
-    k[0].markdown(estilos.tarjeta("Pagado (acumulado)", f"{len(pagos)} pago(s)", estilos.money_html(total_pagado), "comprobado"), unsafe_allow_html=True)
-    ult = pagos[0] if pagos else None
-    k[1].markdown(estilos.tarjeta("Último pago", str(ult["fecha_pago"]) if ult else "—", estilos.money_html(float(ult["monto"])) if ult else "", "acento"), unsafe_allow_html=True)
-    k[2].markdown(estilos.tarjeta("Devoluciones recibidas", f"{len(devs)}", estilos.money_html(sum(float(d['monto']) for d in devs)), "pendiente"), unsafe_allow_html=True)
+
+    if not revisor:
+        total_pagado = sum(float(p["monto"]) for p in pagos)
+        k = st.columns(3)
+        k[0].markdown(estilos.tarjeta("Pagado (acumulado)", f"{len(pagos)} pago(s)", estilos.money_html(total_pagado), "comprobado"), unsafe_allow_html=True)
+        ult = pagos[0] if pagos else None
+        k[1].markdown(estilos.tarjeta("Último pago", str(ult["fecha_pago"]) if ult else "—", estilos.money_html(float(ult["monto"])) if ult else "", "acento"), unsafe_allow_html=True)
+        k[2].markdown(estilos.tarjeta("Devoluciones recibidas", f"{len(devs)}", estilos.money_html(sum(float(d['monto']) for d in devs)), "pendiente"), unsafe_allow_html=True)
 
     if pagos:
         st.markdown("##### 📅 Acumulado por mes")
@@ -3184,10 +3137,6 @@ def _lotes_revisor(sb, cuenta: dict, cuentas: list[dict], periodos: list[dict]) 
     mes = {p["id"]: db.etiqueta_periodo(p) for p in periodos}
     por_pagar = [l for l in lotes if l["estado"] == "por_pagar"]
     pagados = [l for l in lotes if l["estado"] == "pagado"]
-    k = st.columns(3)
-    k[0].markdown(estilos.tarjeta("Por pagar (saldo)", str(len(por_pagar)), estilos.money_html(sum(_saldo_de(l) for l in por_pagar)), "alerta"), unsafe_allow_html=True)
-    k[1].markdown(estilos.tarjeta("Pagado", f"{sum(1 for l in lotes if _pagado_de(l) > 0)} lote(s)", estilos.money_html(sum(_pagado_de(l) for l in lotes)), "comprobado"), unsafe_allow_html=True)
-    k[2].markdown(estilos.tarjeta("Anulados", str(sum(1 for l in lotes if l["estado"] == "anulado")), "desbloqueados", "pendiente"), unsafe_allow_html=True)
     tabla = pd.DataFrame([{
         "Cuenta": nombre_cta.get(l["cuenta_id"], ""), "Lote": f"{mes.get(l['periodo_id'], '')}-{l['numero']}", "Cerrado": str(l["cerrado_en"])[:10],
         "Gastos": l["num_gastos"], "Monto": float(l["monto"]), "Pagado": _pagado_de(l), "Saldo": _saldo_de(l), "Estado": _estado_lote(l),
