@@ -266,7 +266,7 @@ def _sat_resultado(f: dict) -> None:
         f"🛰️ {texto} · consultado {res['consultado']} · {f.get('nombre_emisor') or ''} {money_md(f.get('monto_total'))}")
 
 
-APP_VERSION = "4A"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
+APP_VERSION = "4B"      # sube con cada entrega: se ve junto al nombre de usuario para confirmar qué versión está desplegada
 TOPE_PERSONA = 500.0     # política interna: tope de comida por persona
 PCT_PROPINA = 10.0       # % de propina permitido sobre el tope
 
@@ -1180,9 +1180,14 @@ def _detalle_movs(sb, cuenta: dict, periodo: dict | None) -> dict[str, dict]:
     return reportes.detalle_por_movimiento(sols, gastos)
 
 
-def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
-    todos = db.listar_movimientos(sb, cuenta["id"])
-    with st.expander("⬆️ Cargar estado de cuenta", expanded=todos.empty):
+def _cargar_estado_cuenta_ui(sb, cuenta: dict, expandido: bool = False, cuentas: list[dict] | None = None) -> None:
+    """Cargar un estado de cuenta (CSV, Excel, PDF o texto pegado). Con `cuentas` (revisor) se elige a qué cuenta se carga."""
+    with st.expander("⬆️ Cargar estado de cuenta", expanded=expandido):
+        if cuentas:
+            nombres = [c["nombre"] for c in cuentas]
+            elegida = st.selectbox("Cuenta a la que pertenece el estado de cuenta", nombres,
+                                   index=nombres.index(cuenta["nombre"]) if cuenta["nombre"] in nombres else 0, key="up_cuenta")
+            cuenta = next(c for c in cuentas if c["nombre"] == elegida)
         st.caption(f"Cuenta **{cuenta['nombre']}** · formato de lectura: {cuenta['formato']}. "
                    "Puedes subir un archivo acumulado: solo se agregan los movimientos nuevos.")
         archivo = st.file_uploader("Archivo (CSV, Excel o PDF)", type=["csv", "xlsx", "xls", "pdf"], key="up_estado",
@@ -1256,7 +1261,7 @@ def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
                 r = db.subir_estado_cuenta(sb, cuenta["id"], df)
                 st.session_state.pop("df_texto_estado", None)
                 st.session_state.pop("txt_estado", None)
-                _flash(f"{r['nuevos']} movimiento(s) nuevo(s); {r['ya_existian']} ya estaban cargados"
+                _flash((f"{cuenta['nombre']}: " if cuentas else "") + f"{r['nuevos']} movimiento(s) nuevo(s); {r['ya_existian']} ya estaban cargados"
                        + (f" ({r['con_otra_descripcion']} coincidieron por fecha, monto y saldo con movimientos ya cargados aunque la descripción cambió)" if r.get("con_otra_descripcion") else "")
                        + (f"; {r['sin_fecha_o_monto']} omitido(s) por no tener fecha o monto válido" if r["sin_fecha_o_monto"] else "")
                        + (f"; se completó el concepto del banco en {r['conceptos_completados']} movimiento(s) ya cargados" if r.get("conceptos_completados") else "")
@@ -1268,6 +1273,12 @@ def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
                 st.error(str(e))
             except Exception as e:
                 st.error(f"Archivo no reconocido: {e}")
+
+
+
+def _tab_estado_cuenta(sb, cuenta: dict, periodo: dict, cerrado: bool) -> None:
+    todos = db.listar_movimientos(sb, cuenta["id"])
+    _cargar_estado_cuenta_ui(sb, cuenta, expandido=todos.empty)
 
     if todos.empty:
         st.info("Todavía no hay movimientos. Carga el estado de cuenta arriba.")
@@ -2153,7 +2164,7 @@ def _vista_revisor(sb) -> None:
     if vista == secciones[0]:
         _cola_revision(sb, cuenta, periodo)
     elif vista == secciones[1]:
-        _estado_cuenta_revisor(sb, cuenta, periodo)
+        _estado_cuenta_revisor(sb, cuenta, periodo, cuentas)
     elif vista == secciones[2]:
         _lotes_revisor(sb, cuenta, cuentas, periodos)
     elif vista == secciones[3]:
@@ -2402,7 +2413,8 @@ def _overview_categorias(movs: pd.DataFrame, cu: dict, comprobacion_de: dict | N
             st.caption("«Comprobados» se desglosa en cómo se comprobó: con XML, capturado a mano, o mezclado.")
 
 
-def _estado_cuenta_revisor(sb, cuenta: dict, periodo: dict) -> None:
+def _estado_cuenta_revisor(sb, cuenta: dict, periodo: dict, cuentas: list[dict] | None = None) -> None:
+    _cargar_estado_cuenta_ui(sb, cuenta, cuentas=cuentas or [cuenta])
     df = db.listar_movimientos_revision(sb, cuenta["id"], periodo["id"])
     if df.empty:
         st.info(f"{cuenta['nombre']} no tiene movimientos en {db.etiqueta_periodo(periodo)}.")
